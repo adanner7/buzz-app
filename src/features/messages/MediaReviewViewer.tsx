@@ -569,6 +569,7 @@ function ReviewShell({
                   extensions={extensions}
                   canOpenLink={canOpenLink}
                   onOpenLink={onOpenLink}
+                  restoreFocus={restoreFocus}
                   close={() => {
                     followed.current = true;
                     close();
@@ -738,6 +739,7 @@ function ReviewComments({
   extensions,
   canOpenLink,
   onOpenLink,
+  restoreFocus,
   close,
   seek,
   canSeekTimecode,
@@ -757,6 +759,7 @@ function ReviewComments({
   extensions?: ConversationExtensions | undefined;
   canOpenLink: ((target: string) => boolean) | undefined;
   onOpenLink(url: string, origin?: MessageLinkOrigin): boolean;
+  restoreFocus: RefObject<HTMLElement | null> | undefined;
   close(): void;
   seek?: (seconds: number) => void;
   canSeekTimecode(row: ChannelMessage): boolean;
@@ -1096,7 +1099,9 @@ function ReviewComments({
                 agentPubkeys={agentPubkeys}
                 media={session.media}
                 canOpenLink={canOpenLink}
-                onOpenLink={(url, origin) => leave(onOpenLink(url, origin))}
+                onOpenLink={(url, origin) =>
+                  leave(onOpenLink(url, { ...origin, returnFocus: opener() }))
+                }
                 day={day}
                 retry={session.messages.retry}
                 onOpenMediaReview={(_rowId, attachment, seconds) =>
@@ -1151,6 +1156,7 @@ function ReviewComments({
       );
     });
   }
+  const opener = () => restoreFocus?.current ?? undefined;
   const openThreadTab = useContext(LinkThreadTabContext);
   // Following a comment link leaves the review, as a link leaves a dialog: the
   // host shows the destination, then the review closes. A refusal keeps it.
@@ -1163,7 +1169,7 @@ function ReviewComments({
       value={
         openThreadTab &&
         ((channel, message, root) =>
-          leave(openThreadTab(channel, message, root)))
+          leave(openThreadTab(channel, message, root, opener())))
       }
     >
       <section
