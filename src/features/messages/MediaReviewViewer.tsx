@@ -15,6 +15,7 @@ import { Checkbox } from "../../shared/design-system/ui/Checkbox";
 import { Button } from "../../shared/design-system/ui/Button";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -42,7 +43,7 @@ import { useChannelIdentityNames } from "../identity-names/react";
 import { useKnownAgentPubkeys } from "../agents/use-known";
 import { MessageComposer } from "./MessageComposer";
 import { ImageReviewStage } from "./ImageReviewStage";
-import { MessageRow } from "./MessageRow";
+import { MessageRow, type MessageLinkOrigin } from "./MessageRow";
 import { ReplyBranch } from "./ReplyBranch";
 import { ReplySummary } from "./ReplySummary";
 import { replyTree } from "./reply-tree";
@@ -71,7 +72,8 @@ type MediaReviewViewerProps = {
   initialTime: number;
   hasComments?: boolean;
   restoreFocus?: RefObject<HTMLElement | null>;
-  onOpenLink(url: string): boolean;
+  canOpenLink?: ((target: string) => boolean) | undefined;
+  onOpenLink(url: string, origin?: MessageLinkOrigin): boolean;
   close(): void;
 };
 
@@ -271,6 +273,7 @@ function ReviewShell({
   readingAnchor,
   close,
   onOpenLink,
+  canOpenLink,
   rootId,
   replies = [],
   editMessages = [],
@@ -301,6 +304,17 @@ function ReviewShell({
     attachment.kind === "video" ? source : undefined,
   ).unavailable;
   const frame = useRef<HTMLElement>(null);
+  // A followed comment link drops the explicit return target. useModalBoundary
+  // overrides focus moved during the close only when restoreFocus?.current is
+  // set, so a destination that takes focus as the review closes keeps it.
+  const followed = useRef(false);
+  const latestRestore = useRef(restoreFocus);
+  latestRestore.current = restoreFocus;
+  const [returnFocus] = useState(() => ({
+    get current() {
+      return followed.current ? null : (latestRestore.current?.current ?? null);
+    },
+  }));
   const retryThread = () => {
     // Refresh removes Retry while loading; keep keyboard input in the viewer.
     frame.current?.focus({ preventScroll: true });
@@ -466,7 +480,7 @@ function ReviewShell({
       }
       commentsOpen={commentsOpen}
       commentsMotion={commentsMotion}
-      restoreFocus={restoreFocus}
+      restoreFocus={returnFocus}
       close={close}
       navigate={mixedGallery ? navigateMedia : undefined}
       actions={
@@ -553,6 +567,12 @@ function ReviewShell({
                   session={session}
                   scope={scope}
                   extensions={extensions}
+                  canOpenLink={canOpenLink}
+                  onOpenLink={onOpenLink}
+                  close={() => {
+                    followed.current = true;
+                    close();
+                  }}
                   selectAttachment={selectAttachment}
                   canSeekTimecode={timecodeApplies}
                   {...(attachment.kind === "video" && timecodesSeekable
@@ -716,6 +736,9 @@ function ReviewComments({
   session,
   scope,
   extensions,
+  canOpenLink,
+  onOpenLink,
+  close,
   seek,
   canSeekTimecode,
   selectAttachment,
@@ -732,6 +755,9 @@ function ReviewComments({
   session: RelaySession;
   scope: string;
   extensions?: ConversationExtensions | undefined;
+  canOpenLink: ((target: string) => boolean) | undefined;
+  onOpenLink(url: string, origin?: MessageLinkOrigin): boolean;
+  close(): void;
   seek?: (seconds: number) => void;
   canSeekTimecode(row: ChannelMessage): boolean;
   selectAttachment(attachment: Attachment, initialTime: number): void;
@@ -1069,7 +1095,8 @@ function ReviewComments({
                 profile={profiles.get(row.authorId)}
                 agentPubkeys={agentPubkeys}
                 media={session.media}
-                onOpenLink={() => false}
+                canOpenLink={canOpenLink}
+                onOpenLink={(url, origin) => leave(onOpenLink(url, origin))}
                 day={day}
                 retry={session.messages.retry}
                 onOpenMediaReview={(_rowId, attachment, seconds) =>
@@ -1124,10 +1151,21 @@ function ReviewComments({
       );
     });
   }
-  // Comment links stay inert: no host tab opener reaches them behind the review,
-  // so mentions render as static names.
+  const openThreadTab = useContext(LinkThreadTabContext);
+  // Following a comment link leaves the review, as a link leaves a dialog: the
+  // host shows the destination, then the review closes. A refusal keeps it.
+  const leave = (opened: boolean) => {
+    if (opened) close();
+    return opened;
+  };
   return (
-    <LinkThreadTabContext value={undefined}>
+    <LinkThreadTabContext
+      value={
+        openThreadTab &&
+        ((channel, message, root) =>
+          leave(openThreadTab(channel, message, root)))
+      }
+    >
       <section
         ref={comments}
         data-message-scroller
