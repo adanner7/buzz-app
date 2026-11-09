@@ -75,7 +75,7 @@ vi.mock("./ConversationTab", async () => {
       tab: Tab;
       channel: { name: string };
       visit: boolean;
-      onResolvedRoot?: (rootId: string) => void;
+      onResolvedRoot?: (rootId: string, messageId: string) => void;
       parent?: { label: string; open(): void };
       canOpenLink(target: string): boolean;
       openLink(target: string): boolean;
@@ -102,7 +102,10 @@ vi.mock("./ConversationTab", async () => {
         )}
         {!visit && " unvisited"}
         {onResolvedRoot && (
-          <button type="button" onClick={() => onResolvedRoot("older")}>
+          <button
+            type="button"
+            onClick={() => onResolvedRoot("older", tab.messageId ?? "")}
+          >
             Resolve root
           </button>
         )}
