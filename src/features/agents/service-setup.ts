@@ -251,6 +251,7 @@ export async function setup({
     owners,
     inactive,
     typesafe,
+    decisions,
     /** Ends startup, as when the last plugin finishes starting. */
     settleStartup: settle,
     type,
