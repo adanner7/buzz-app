@@ -236,6 +236,7 @@ fn native_command_permissions_isolate_webviews() {
         "jev_classifier_status",
         "jev_classifier_set_key",
         "jev_classifier_clear_key",
+        "jev_classifier_adopt",
         "app_agent_state_load",
         "app_agent_state_set",
         "decide",
