@@ -1107,7 +1107,6 @@ export class AgentsService extends Service implements Agents {
     this.teamMoves = new TeamMoves(storage);
     this.state = Object.freeze({
       status: native ? "loading" : "unavailable",
-      classifier: this.availability(),
       agents: [],
       running: [],
       interrupted: [],
@@ -3951,22 +3950,16 @@ export class AgentsService extends Service implements Agents {
     }
     return kind;
   }
-  /** Whether watch classifiers can run in `community`, or without one,
-   * where no community is named: its decision provider can be asked. */
-  classifier(community?: string): ClassifierAvailability {
-    if (community === undefined) return this.state.classifier;
+  /** Whether watch classifiers can run in `community`: its decision
+   * provider can be asked. A view that shows it must subscribe to the whole
+   * snapshot, which is replaced on every decisions change. */
+  classifier(community: string): ClassifierAvailability {
     return classifierRuns(this.decisions?.status(community));
   }
-  private availability(): ClassifierAvailability {
-    return classifierRuns(this.decisions?.status());
-  }
-  /** A new snapshot on every decisions change: each community's
-   * availability is read from it, not only the one without a community. */
+  /** A new snapshot on every decisions change, so views re-read each
+   * community's availability. */
   private updateClassifier() {
-    this.state = Object.freeze({
-      ...this.state,
-      classifier: this.availability(),
-    });
+    this.state = Object.freeze({ ...this.state });
     this.notify();
   }
   /** The event's surroundings for the classifier, from what the app knows. */

@@ -1579,8 +1579,6 @@ export type WatchReadFailure = Readonly<{
 }>;
 export type AgentsSnapshot = Readonly<{
   status: "unavailable" | "loading" | "ready" | "error";
-  /** Whether a watch's classifier can run on this device now. */
-  classifier: ClassifierAvailability;
   /** The selected community's agents, while it is connected. */
   agents: readonly Agent[];
   /** Every agent kept running here, whichever community is selected: the
@@ -2254,9 +2252,9 @@ export type Agents = {
    * owner's agents and defaults, so none is left bound to a missing plugin.
    * Rejects, leaving the plugin, if any agent cannot be released. */
   releaseProtection(provider: string): Promise<void>;
-  /** Whether a watch's classifier can run now: in `community`, an agent's
-   * relay, or without one, wherever no community is named. */
-  classifier(community?: string): ClassifierAvailability;
+  /** Whether a watch's classifier can run now in `community`, an agent's
+   * relay. */
+  classifier(community: string): ClassifierAvailability;
   /** Creates a team, or replaces the one with `id`. Members, by pubkey, must
    * be agents on this device or, for a synced team, its home community's
    * hosted agents whose setup finished. Each community has the members that
