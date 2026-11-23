@@ -445,6 +445,21 @@ it("sends a plugin's community call with that community's server session", async
   ]);
 });
 
+it("settles a community session whose first read fails, and reads it again on recheck", async () => {
+  const { service } = setup();
+  await vi.waitFor(() => expect(listen).toHaveBeenCalled());
+  vi.mocked(invoke).mockRejectedValueOnce("native went away");
+  const community = service.forCommunity("wss://team.communities.example");
+  community.subscribe(() => {});
+  await vi.waitFor(() =>
+    expect(community.snapshot().status).toBe("unavailable"),
+  );
+  expect(community.snapshot().authority).toBeNull();
+  vi.mocked(invoke).mockResolvedValue({ ...signedIn, authority: peer });
+  await community.recheck?.();
+  expect(community.snapshot().status).toBe("signed-in");
+});
+
 it("addresses a server by id, for its own Settings row", async () => {
   const handlers = new Map<string, typeof publish>();
   vi.mocked(listen).mockImplementation(async (name, handler) => {
