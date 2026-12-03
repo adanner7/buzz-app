@@ -756,11 +756,15 @@ export function useChannelTabState(
       keep = false,
       detail?: { channelId: string; target: string },
       host?: { channelId: string; messageId: string; rootId: string },
+      /** The addressed thread is read inline, not in a workspace tab. */
+      inlineThread = false,
     ) =>
       update((state) => {
         if (state.visit === visit) return state;
-        const retained =
-          state.routedVisits?.[visit.slice(0, -":thread".length)];
+        const entryId = visit.includes(":")
+          ? visit.slice(0, visit.lastIndexOf(":"))
+          : visit;
+        const retained = state.routedVisits?.[entryId];
         // Reconstruct the same address without downgrading its verified root
         // to the route hint while the successor reader is still resolving.
         const record =
@@ -788,30 +792,31 @@ export function useChannelTabState(
               }
             : state.detailVisits,
           routedVisits:
-            record && visit.endsWith(":thread")
+            record && (visit.endsWith(":thread") || inlineThread)
               ? {
                   ...state.routedVisits,
-                  [visit.slice(0, -":thread".length)]: record,
+                  [entryId]: record,
                 }
               : state.routedVisits,
         };
         const saved = visits?.[visit];
-        const entered = thread
-          ? withThread(
-              next,
-              thread.channelId,
-              thread.messageId,
-              thread.rootId,
-              "select",
-              thread.pane ?? threadTabPane(),
-              false,
-              !!detail && thread.pane === "main",
-            )
-          : saved
-            ? { ...next, ...saved }
-            : keep || host
-              ? next
-              : { ...next, mainSelected: undefined };
+        const entered =
+          thread && !inlineThread
+            ? withThread(
+                next,
+                thread.channelId,
+                thread.messageId,
+                thread.rootId,
+                "select",
+                thread.pane ?? threadTabPane(),
+                false,
+                !!detail && thread.pane === "main",
+              )
+            : saved
+              ? { ...next, ...saved }
+              : !inlineThread && (keep || host)
+                ? next
+                : { ...next, mainSelected: undefined };
         if (routed?.behind)
           return {
             ...entered,
@@ -824,7 +829,7 @@ export function useChannelTabState(
                 ? false
                 : state.paneOpen,
           };
-        return host
+        return host && !inlineThread
           ? withThread(
               entered,
               host.channelId,
@@ -898,6 +903,29 @@ export function useChannelTabState(
                   ? { mainSelected: undefined }
                   : {}),
               }),
+        };
+      }),
+    [update],
+  );
+  // Inline readers have no tab. Verify only the entry and message they read,
+  // so late evidence cannot retarget another visit or a replacement address.
+  const verifyThreadVisit = useCallback(
+    (entryId: string, channelId: string, rootId: string, messageId: string) =>
+      update((state) => {
+        const visit = state.routedVisits?.[entryId];
+        if (
+          !visit ||
+          visit.channelId !== channelId ||
+          visit.messageId !== messageId ||
+          (visit.rootId === rootId && visit.verified)
+        )
+          return state;
+        return {
+          ...state,
+          routedVisits: {
+            ...state.routedVisits,
+            [entryId]: { ...visit, rootId, verified: true },
+          },
         };
       }),
     [update],
@@ -1157,6 +1185,7 @@ export function useChannelTabState(
       moveTab,
       moveEntry,
       resolveThreadRoot,
+      verifyThreadVisit,
       divertThread,
       enterVisit,
       leaveVisit,
@@ -1184,6 +1213,7 @@ export function useChannelTabState(
       moveTab,
       moveEntry,
       resolveThreadRoot,
+      verifyThreadVisit,
       divertThread,
       enterVisit,
       leaveVisit,
