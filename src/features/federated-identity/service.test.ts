@@ -532,6 +532,31 @@ it("reads the build's server again while its read fails, and stops once disposed
   }
 });
 
+it("puts off reading a failed community server again while nobody listens", async () => {
+  const { service } = setup();
+  await vi.waitFor(() => expect(listen).toHaveBeenCalled());
+  vi.useFakeTimers();
+  try {
+    vi.mocked(invoke).mockRejectedValue("native went away");
+    const community = service.forCommunity("wss://team.communities.example");
+    const stop = community.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const calls = () => vi.mocked(invoke).mock.calls.length;
+    const before = calls();
+    // The community is left: nobody listens any more.
+    stop();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(calls()).toBe(before);
+    vi.mocked(invoke).mockResolvedValue({ ...signedIn, authority: peer });
+    community.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls()).toBe(before + 1);
+    expect(community.snapshot().authority).toEqual(peer);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("stops reading a failed community server again once disposed", async () => {
   const { root, service } = setup();
   await vi.waitFor(() => expect(listen).toHaveBeenCalled());

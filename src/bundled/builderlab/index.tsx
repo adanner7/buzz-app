@@ -14,6 +14,7 @@ import { handoffFederatedBackupSession } from "../../features/identity/backup";
 import { nativeIdentityEnabled } from "../../features/identity/service";
 import { Login } from "./login/Login";
 import { browserLoginAvailable, oauthTarget } from "./oauth/browser";
+import { providerState as builderlabProviderState } from "./provider-state";
 import { brokerBuilderlab, createDevSession } from "./dev-session";
 import {
   communitySessions,
@@ -187,22 +188,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
     const providerListeners = new Set<() => void>();
     const updateProvider = () => {
       const state = agentSession.snapshot();
-      providerState = Object.freeze(
-        state.status === "signed-in"
-          ? state.account?.canUseRemoteAgents
-            ? { readiness: "ready" }
-            : {
-                readiness: "attention",
-                attentionLabel: null,
-                attentionDescription: "Unavailable for this account",
-              }
-          : state.status === "pending"
-            ? { readiness: "checking", blocking: true }
-            : {
-                readiness: "attention",
-                attentionLabel: "Log in to Builderlab",
-              },
-      );
+      providerState = Object.freeze(builderlabProviderState(state));
       for (const listener of providerListeners) listener();
     };
     const stopProvider = agentSession.subscribe(updateProvider);

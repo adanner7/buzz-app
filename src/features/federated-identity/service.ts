@@ -441,6 +441,9 @@ class CommunitySession implements FederatedIdentity {
   private started = false;
   private disposed = false;
   private retry: ReturnType<typeof setTimeout> | undefined;
+  /** The wait of a read again put off while nobody listens, as for a
+   * community that was left; the next listener resumes it. */
+  private paused: number | undefined;
   private epoch = 0;
   private readonly unlistens: Promise<() => void>[] = [];
   constructor(private readonly target: Target) {}
@@ -454,6 +457,7 @@ class CommunitySession implements FederatedIdentity {
   }
   private accept(snapshot: SessionSnapshot) {
     this.epoch++;
+    this.paused = undefined;
     this.state = Object.freeze(snapshot);
     for (const listener of this.listeners) listener();
   }
@@ -474,16 +478,18 @@ class CommunitySession implements FederatedIdentity {
   /** The first read. One that fails leaves the server unknown, still
    * restoring, so nothing is sent to another server or provider: a
    * community's events can't reach it before it knows its server, so it
-   * reads again, waiting longer each time. Signing in or a recheck reads it
-   * sooner. */
+   * reads again, waiting longer each time, while anyone listens. Signing in
+   * or a recheck reads it sooner. */
   private read(wait: number) {
     const epoch = this.epoch;
     void this.operation("federated_identity_snapshot").catch(() => {
       if (this.disposed || this.epoch !== epoch) return;
       this.retry = setTimeout(() => {
         this.retry = undefined;
-        if (!this.disposed && this.epoch === epoch)
-          this.read(Math.min(wait * 2, MAX_RETRY_MS));
+        if (this.disposed || this.epoch !== epoch) return;
+        const next = Math.min(wait * 2, MAX_RETRY_MS);
+        if (this.listeners.size) this.read(next);
+        else this.paused = next;
       }, wait);
     });
   }
@@ -493,6 +499,11 @@ class CommunitySession implements FederatedIdentity {
   subscribe = (listener: () => void) => {
     this.start();
     this.listeners.add(listener);
+    const paused = this.paused;
+    if (paused !== undefined) {
+      this.paused = undefined;
+      this.read(paused);
+    }
     return () => {
       this.listeners.delete(listener);
     };

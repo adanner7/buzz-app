@@ -97,7 +97,7 @@ export function TypeSafeSettings({
         >
           console.typesafe.ai
         </Button>{" "}
-        and paste it below. {status}
+        and paste it here. {status}
       </>
     ) : (
       status
