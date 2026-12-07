@@ -187,22 +187,36 @@ export class FederatedIdentityService
           this.shared.listeners.clear();
         };
       }
-      const epoch = this.shared.epoch;
-      try {
-        const snapshot = await invoke<SessionSnapshot>(
-          "federated_identity_snapshot",
-        );
-        if (this.shared.epoch === epoch) this.accept(snapshot);
-      } catch {
-        if (this.shared.epoch === epoch)
-          this.accept({
-            ...this.shared.snapshot,
-            status: "unavailable",
-            failure: "native-unavailable",
-          });
-      }
+      // A failed read reports the build's server unavailable and reads it
+      // again, waiting longer each time, until a read or event answers.
+      let retry: ReturnType<typeof setTimeout> | undefined;
+      const read = async (wait: number) => {
+        const epoch = this.shared.epoch;
+        try {
+          const snapshot = await invoke<SessionSnapshot>(
+            "federated_identity_snapshot",
+          );
+          if (this.shared.epoch === epoch) this.accept(snapshot);
+        } catch {
+          if (this.shared.closed || this.shared.epoch !== epoch) return;
+          if (this.shared.snapshot.failure !== "native-unavailable")
+            this.accept({
+              ...this.shared.snapshot,
+              status: "unavailable",
+              failure: "native-unavailable",
+            });
+          const failed = this.shared.epoch;
+          retry = setTimeout(() => {
+            retry = undefined;
+            if (!this.shared.closed && this.shared.epoch === failed)
+              void read(Math.min(wait * 2, MAX_RETRY_MS));
+          }, wait);
+        }
+      };
+      await read(RETRY_MS);
       return () => {
         this.shared.closed = true;
+        clearTimeout(retry);
         unlisten();
         this.shared.listeners.clear();
       };

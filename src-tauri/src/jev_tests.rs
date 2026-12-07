@@ -238,6 +238,60 @@ async fn a_key_removed_after_a_failed_adoption_stays_removed() {
 }
 
 #[tokio::test]
+async fn a_key_stable_changes_reaches_each_community_still_holding_the_copy() {
+    let store = legacy("tk_old");
+    let first = host(&store);
+    first.adopt(&[ONE.into(), TWO.into()]).await.unwrap();
+    // Beta saves its own key for Two; Stable then replaces the old key.
+    first.set(TWO, "tk_two").await.unwrap();
+    store
+        .keys
+        .lock()
+        .unwrap()
+        .insert(KEY_ACCOUNT.into(), "tk_new".into());
+    let next = host(&store);
+    next.adopt(&[ONE.into(), TWO.into()]).await.unwrap();
+    assert_eq!(
+        saved(&store, "typesafe:one.example").as_deref(),
+        Some("tk_new")
+    );
+    assert_eq!(
+        saved(&store, "typesafe:two.example").as_deref(),
+        Some("tk_two")
+    );
+    // Stable removes it: the copy goes too, and Beta's own key stays.
+    store.keys.lock().unwrap().remove(KEY_ACCOUNT);
+    host(&store).adopt(&[ONE.into(), TWO.into()]).await.unwrap();
+    assert_eq!(saved(&store, "typesafe:one.example"), None);
+    assert_eq!(
+        saved(&store, "typesafe:two.example").as_deref(),
+        Some("tk_two")
+    );
+}
+
+#[tokio::test]
+async fn a_key_first_saved_in_stable_reaches_communities_without_one() {
+    let store = Arc::new(FakeStore::default());
+    host(&store).adopt(&[ONE.into(), TWO.into()]).await.unwrap();
+    assert_eq!(saved(&store, ADOPTED_ACCOUNT).as_deref(), Some("none"));
+    host(&store).set(TWO, "tk_two").await.unwrap();
+    store
+        .keys
+        .lock()
+        .unwrap()
+        .insert(KEY_ACCOUNT.into(), "tk_stable".into());
+    host(&store).adopt(&[ONE.into(), TWO.into()]).await.unwrap();
+    assert_eq!(
+        saved(&store, "typesafe:one.example").as_deref(),
+        Some("tk_stable")
+    );
+    assert_eq!(
+        saved(&store, "typesafe:two.example").as_deref(),
+        Some("tk_two")
+    );
+}
+
+#[tokio::test]
 async fn adopting_with_no_community_keeps_the_old_key() {
     let store = legacy("tk_old");
     let host = host(&store);

@@ -529,8 +529,11 @@ export function communitySessions(
       const selected = community.snapshot();
       const build = identity.snapshot();
       // Until both servers are known it could be either; nothing runs on one.
+      // The build's server is unknown too while its read fails.
       if (!selected.authority || !build.authority)
-        return selected.status === "restoring" || build.status === "restoring"
+        return selected.status === "restoring" ||
+          build.status === "restoring" ||
+          build.failure === "native-unavailable"
           ? PENDING
           : session;
       const authority = selected.authority;

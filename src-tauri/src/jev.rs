@@ -27,9 +27,11 @@ const PREVIOUS_KEY_SERVICE: &str = if cfg!(debug_assertions) {
 /// to give it to the communities joined then. It is kept: Stable builds,
 /// which share the release service with Beta, read only this account.
 pub(crate) const KEY_ACCOUNT: &str = "typesafe";
-/// Saved once `adopt` has given the old key to every community joined then,
-/// so a later launch never gives it again: a community's key removed since
-/// stays removed. Holds no secret.
+/// The fingerprint of the old key, or `none`, that `adopt` last gave to the
+/// communities joined then. While the old key is unchanged a later launch
+/// gives nothing, so a community's key removed since stays removed. When
+/// Stable changes or removes it, `adopt` passes the change to each community
+/// still holding the previous copy or no key.
 pub(crate) const ADOPTED_ACCOUNT: &str = "typesafe-adopted";
 pub(crate) const MODEL: &str = "jev-1.13.0";
 const KEY_LIMIT: usize = 512;
@@ -169,10 +171,10 @@ impl JevHost {
         Ok(())
     }
     /// Gives the key saved before keys were per community to each of
-    /// `communities` that has no key of its own, once, so each community's
-    /// key is then its own. The old key stays for Stable builds; adoption is
-    /// recorded done only once every copy is saved, and until then a later
-    /// call tries again.
+    /// `communities` that has no key of its own, so each community's key is
+    /// then its own, and again whenever Stable changes that key. The old key
+    /// stays for Stable builds; adoption is recorded done only once every
+    /// copy is saved, and until then a later call tries again.
     pub(crate) async fn adopt(&self, communities: &[String]) -> Result<(), String> {
         let accounts: BTreeSet<String> = communities.iter().filter_map(|c| account(c)).collect();
         if accounts.is_empty() {
@@ -198,21 +200,47 @@ impl JevHost {
     }
 }
 
-/// Gives the old key to each of `accounts` without a key of its own, then
-/// records the adoption done, keeping the old key. Once recorded, or without
-/// an old key, it gives nothing.
+/// Gives the old key to each of `accounts` holding no key or the copy last
+/// given, then records the old key's fingerprint, keeping the old key. While
+/// the fingerprint is the one recorded it gives nothing; once the old key is
+/// removed it removes those copies.
 fn give_old_key(store: &dyn KeyStore, accounts: &BTreeSet<String>) -> Result<(), String> {
-    if store.read(ADOPTED_ACCOUNT)?.is_some() {
+    let old = store.read(KEY_ACCOUNT)?;
+    let now = fingerprint(old.as_ref().map(|key| key.as_str()));
+    let last = store.read(ADOPTED_ACCOUNT)?;
+    if last.as_ref().map(|last| last.as_str()) == Some(now.as_str()) {
         return Ok(());
     }
-    if let Some(key) = store.read(KEY_ACCOUNT)? {
-        for account in accounts {
-            if store.read(account)?.is_none() {
-                store.replace(account, &key)?;
-            }
+    for account in accounts {
+        let copy = store.read(account)?;
+        let given = match (&copy, &last) {
+            (None, _) => true,
+            (Some(copy), Some(last)) => fingerprint(Some(copy.as_str())) == last.as_str(),
+            (Some(_), None) => false,
+        };
+        match (&old, given) {
+            (_, false) => {}
+            (Some(key), true) => store.replace(account, key)?,
+            (None, true) if copy.is_some() => store.clear(account)?,
+            (None, true) => {}
         }
     }
-    store.replace(ADOPTED_ACCOUNT, "1")
+    store.replace(ADOPTED_ACCOUNT, &now)
+}
+
+/// A key's SHA-256 in hex, or `none`: enough to tell that the old key
+/// changed without saving it twice.
+fn fingerprint(key: Option<&str>) -> String {
+    use sha2::{Digest, Sha256};
+    key.map_or_else(
+        || "none".to_owned(),
+        |key| {
+            Sha256::digest(key.as_bytes())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        },
+    )
 }
 
 /// The OS credential store: the login Keychain on macOS, the Secret Service on
