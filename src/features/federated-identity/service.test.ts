@@ -445,19 +445,65 @@ it("sends a plugin's community call with that community's server session", async
   ]);
 });
 
-it("settles a community session whose first read fails, and reads it again on recheck", async () => {
+it("keeps a community's server unknown while its read fails, and reads it again", async () => {
   const { service } = setup();
   await vi.waitFor(() => expect(listen).toHaveBeenCalled());
-  vi.mocked(invoke).mockRejectedValueOnce("native went away");
-  const community = service.forCommunity("wss://team.communities.example");
-  community.subscribe(() => {});
-  await vi.waitFor(() =>
-    expect(community.snapshot().status).toBe("unavailable"),
-  );
-  expect(community.snapshot().authority).toBeNull();
-  vi.mocked(invoke).mockResolvedValue({ ...signedIn, authority: peer });
-  await community.recheck?.();
-  expect(community.snapshot().status).toBe("signed-in");
+  vi.useFakeTimers();
+  try {
+    const snapshots = () =>
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(
+          ([command]) => command === "federated_identity_snapshot",
+        ).length;
+    const before = snapshots();
+    vi.mocked(invoke)
+      .mockRejectedValueOnce("native went away")
+      .mockRejectedValueOnce("still away")
+      .mockResolvedValue({ ...signedIn, authority: peer });
+    const community = service.forCommunity("wss://team.communities.example");
+    community.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    // Unknown, not absent: the build's server must not stand in for it.
+    expect(community.snapshot()).toMatchObject({
+      status: "restoring",
+      authority: null,
+    });
+    expect(snapshots()).toBe(before + 1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(snapshots()).toBe(before + 2);
+    expect(community.snapshot().status).toBe("restoring");
+    // Each wait is longer than the last.
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(snapshots()).toBe(before + 2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(community.snapshot()).toMatchObject({
+      status: "signed-in",
+      authority: peer,
+    });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(snapshots()).toBe(before + 3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("stops reading a failed community server again once disposed", async () => {
+  const { root, service } = setup();
+  await vi.waitFor(() => expect(listen).toHaveBeenCalled());
+  vi.useFakeTimers();
+  try {
+    vi.mocked(invoke).mockRejectedValue("native went away");
+    const community = service.forCommunity("wss://team.communities.example");
+    community.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    const calls = vi.mocked(invoke).mock.calls.length;
+    await root.fiber.dispose();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(vi.mocked(invoke).mock.calls.length).toBe(calls);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("addresses a server by id, for its own Settings row", async () => {

@@ -24,8 +24,13 @@ const PREVIOUS_KEY_SERVICE: &str = if cfg!(debug_assertions) {
     "dev.local.buzz.foundation.jev-key"
 };
 /// The one key saved before keys were per community. Only `adopt` reads it,
-/// to give it to the communities joined then.
+/// to give it to the communities joined then. It is kept: Stable builds,
+/// which share the release service with Beta, read only this account.
 pub(crate) const KEY_ACCOUNT: &str = "typesafe";
+/// Saved once `adopt` has given the old key to every community joined then,
+/// so a later launch never gives it again: a community's key removed since
+/// stays removed. Holds no secret.
+pub(crate) const ADOPTED_ACCOUNT: &str = "typesafe-adopted";
 pub(crate) const MODEL: &str = "jev-1.13.0";
 const KEY_LIMIT: usize = 512;
 
@@ -128,9 +133,9 @@ impl JevHost {
         Ok(())
     }
     /// Removes `community`'s key. After a failed `adopt`, it first gives the
-    /// old key to the other communities still waiting for it and deletes it,
-    /// so a later `adopt` cannot bring the removed key back; if that fails,
-    /// nothing is removed.
+    /// old key to the other communities still waiting for it and records the
+    /// adoption done, so a later `adopt` cannot bring the removed key back;
+    /// if that fails, nothing is removed.
     pub(crate) async fn clear(&self, community: &str) -> Result<(), String> {
         let account = account_of(community)?;
         let mut keys = self.keys.lock().await;
@@ -164,10 +169,10 @@ impl JevHost {
         Ok(())
     }
     /// Gives the key saved before keys were per community to each of
-    /// `communities` that has no key of its own, then deletes it, so each
-    /// community's key is then its own. Without such a key it does nothing.
-    /// The old key is deleted only once every copy is saved; until then a
-    /// later call tries again.
+    /// `communities` that has no key of its own, once, so each community's
+    /// key is then its own. The old key stays for Stable builds; adoption is
+    /// recorded done only once every copy is saved, and until then a later
+    /// call tries again.
     pub(crate) async fn adopt(&self, communities: &[String]) -> Result<(), String> {
         let accounts: BTreeSet<String> = communities.iter().filter_map(|c| account(c)).collect();
         if accounts.is_empty() {
@@ -194,17 +199,20 @@ impl JevHost {
 }
 
 /// Gives the old key to each of `accounts` without a key of its own, then
-/// deletes it. Without an old key it does nothing.
+/// records the adoption done, keeping the old key. Once recorded, or without
+/// an old key, it gives nothing.
 fn give_old_key(store: &dyn KeyStore, accounts: &BTreeSet<String>) -> Result<(), String> {
-    let Some(key) = store.read(KEY_ACCOUNT)? else {
+    if store.read(ADOPTED_ACCOUNT)?.is_some() {
         return Ok(());
-    };
-    for account in accounts {
-        if store.read(account)?.is_none() {
-            store.replace(account, &key)?;
+    }
+    if let Some(key) = store.read(KEY_ACCOUNT)? {
+        for account in accounts {
+            if store.read(account)?.is_none() {
+                store.replace(account, &key)?;
+            }
         }
     }
-    store.clear(KEY_ACCOUNT)
+    store.replace(ADOPTED_ACCOUNT, "1")
 }
 
 /// The OS credential store: the login Keychain on macOS, the Secret Service on

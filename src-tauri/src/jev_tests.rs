@@ -145,7 +145,7 @@ async fn an_unreadable_keychain_is_an_error_and_is_read_again() {
 }
 
 #[tokio::test]
-async fn adopting_gives_the_old_key_to_each_community_without_one_then_deletes_it() {
+async fn adopting_gives_the_old_key_to_each_community_without_one_once_and_keeps_it() {
     let store = legacy("tk_old");
     store
         .keys
@@ -164,7 +164,9 @@ async fn adopting_gives_the_old_key_to_each_community_without_one_then_deletes_i
         saved(&store, "typesafe:two.example").as_deref(),
         Some("tk_two")
     );
-    assert_eq!(saved(&store, KEY_ACCOUNT), None);
+    // Stable builds read only the old key: it stays.
+    assert_eq!(saved(&store, KEY_ACCOUNT).as_deref(), Some("tk_old"));
+    assert!(saved(&store, ADOPTED_ACCOUNT).is_some());
     assert!(host.configured(ONE).await.unwrap());
     // A community joined later has no key, and adopting again does nothing.
     host.adopt(&["wss://three.example".into()]).await.unwrap();
@@ -172,19 +174,34 @@ async fn adopting_gives_the_old_key_to_each_community_without_one_then_deletes_i
 }
 
 #[tokio::test]
-async fn adopting_keeps_the_old_key_until_every_copy_is_saved() {
+async fn adopting_is_recorded_done_only_once_every_copy_is_saved() {
     let store = legacy("tk_old");
     *store.refuse.lock().unwrap() = Some("typesafe:two.example".into());
     let host = host(&store);
     assert!(host.adopt(&[ONE.into(), TWO.into()]).await.is_err());
-    assert_eq!(saved(&store, KEY_ACCOUNT).as_deref(), Some("tk_old"));
+    assert_eq!(saved(&store, ADOPTED_ACCOUNT), None);
     *store.refuse.lock().unwrap() = None;
     host.adopt(&[ONE.into(), TWO.into()]).await.unwrap();
     assert_eq!(
         saved(&store, "typesafe:two.example").as_deref(),
         Some("tk_old")
     );
-    assert_eq!(saved(&store, KEY_ACCOUNT), None);
+    assert!(saved(&store, ADOPTED_ACCOUNT).is_some());
+    assert_eq!(saved(&store, KEY_ACCOUNT).as_deref(), Some("tk_old"));
+}
+
+#[tokio::test]
+async fn a_key_removed_after_adopting_stays_removed_at_the_next_launch() {
+    let store = legacy("tk_old");
+    let first = host(&store);
+    first.adopt(&[ONE.into(), TWO.into()]).await.unwrap();
+    first.clear(ONE).await.unwrap();
+    // The next launch is a new host over the same store.
+    let next = host(&store);
+    next.adopt(&[ONE.into(), TWO.into()]).await.unwrap();
+    assert_eq!(saved(&store, "typesafe:one.example"), None);
+    assert!(!next.configured(ONE).await.unwrap());
+    assert_eq!(saved(&store, KEY_ACCOUNT).as_deref(), Some("tk_old"));
 }
 
 #[tokio::test]
@@ -202,8 +219,9 @@ async fn a_key_removed_after_a_failed_adoption_stays_removed() {
         saved(&store, "typesafe:one.example").as_deref(),
         Some("tk_old")
     );
-    assert_eq!(saved(&store, KEY_ACCOUNT).as_deref(), Some("tk_old"));
-    // Once it can, Two gets the old key, which is then deleted with One's.
+    assert_eq!(saved(&store, ADOPTED_ACCOUNT), None);
+    // Once it can, Two gets the old key, the adoption is recorded done, and
+    // One's key is removed.
     *store.refuse.lock().unwrap() = None;
     host.clear(ONE).await.unwrap();
     assert_eq!(saved(&store, "typesafe:one.example"), None);
@@ -211,7 +229,7 @@ async fn a_key_removed_after_a_failed_adoption_stays_removed() {
         saved(&store, "typesafe:two.example").as_deref(),
         Some("tk_old")
     );
-    assert_eq!(saved(&store, KEY_ACCOUNT), None);
+    assert!(saved(&store, ADOPTED_ACCOUNT).is_some());
     assert!(!host.configured(ONE).await.unwrap());
     assert!(host.configured(TWO).await.unwrap());
     // A later adoption, as at the next launch, has nothing to bring back.
@@ -226,6 +244,7 @@ async fn adopting_with_no_community_keeps_the_old_key() {
     host.adopt(&[]).await.unwrap();
     host.adopt(&["not a relay".into()]).await.unwrap();
     assert_eq!(saved(&store, KEY_ACCOUNT).as_deref(), Some("tk_old"));
+    assert_eq!(saved(&store, ADOPTED_ACCOUNT), None);
     assert_eq!(*store.reads.lock().unwrap(), 0);
 }
 

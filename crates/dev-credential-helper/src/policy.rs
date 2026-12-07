@@ -139,10 +139,10 @@ pub fn allowed(operation: Operation, service: &str, account: &str) -> bool {
         "xyz.block.buzz.desktop.federated-session.debug" => hex64(account),
         // `me`'s own sign-ins, apart from plain debug builds'.
         "xyz.block.buzz.desktop.federated-session.debug-me" => hex64(account),
-        // The key saved before keys were per community, and each
-        // community's own key.
+        // The key saved before keys were per community, the record that it
+        // was given to the communities, and each community's own key.
         "xyz.block.buzz.desktop.jev-key.debug" | "dev.local.buzz.foundation.jev-key.debug" => {
-            account == "typesafe" || plain(account, "typesafe:")
+            account == "typesafe" || account == "typesafe-adopted" || plain(account, "typesafe:")
         }
         "xyz.block.buzz.desktop.claude-api-key.debug" => account == "anthropic",
         // The device-wide environment variables for every local agent.
@@ -252,6 +252,11 @@ mod tests {
             ),
             (Replace, "xyz.block.buzz.desktop.jev-key.debug", "typesafe"),
             (Read, "dev.local.buzz.foundation.jev-key.debug", "typesafe"),
+            (
+                Replace,
+                "xyz.block.buzz.desktop.jev-key.debug",
+                "typesafe-adopted",
+            ),
             (
                 Replace,
                 "xyz.block.buzz.desktop.jev-key.debug",

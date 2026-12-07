@@ -71,13 +71,37 @@ export function TypeSafeSettings({
       </p>
     );
   const Group = grouped ? SettingsGroup : Fragment;
-  const description = (
+  const status = (
     <span role="status">
       {keyState === "missing"
         ? "Your key will be stored securely on this computer."
         : KEY_STATUS[keyState]}
     </span>
   );
+  const description =
+    keyState === "missing" ? (
+      <>
+        Create an API key at{" "}
+        <Button
+          variant="link"
+          size="text"
+          nativeButton={false}
+          role="link"
+          render={
+            <a
+              href="https://console.typesafe.ai/keys"
+              target="_blank"
+              rel="noreferrer"
+            />
+          }
+        >
+          console.typesafe.ai
+        </Button>{" "}
+        and paste it below. {status}
+      </>
+    ) : (
+      status
+    );
   return (
     <div ref={container} className="w-full">
       <Group {...(grouped ? { layout: "form" as const } : {})}>

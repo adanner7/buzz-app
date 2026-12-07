@@ -208,3 +208,22 @@ it("warns that other programs can read the key only off Apple platforms", () => 
   render(<TypeSafeSettings typesafe={fake()} active={() => true} apple />);
   expect(screen.queryByText(text)).not.toBeInTheDocument();
 });
+
+it("links to the TypeSafe console only while there is no key to replace", () => {
+  const { rerender } = render(
+    <TypeSafeSettings typesafe={fake()} active={() => true} apple />,
+  );
+  expect(
+    screen.getByRole("link", { name: "console.typesafe.ai" }),
+  ).toHaveAttribute("href", "https://console.typesafe.ai/keys");
+  rerender(
+    <TypeSafeSettings
+      typesafe={fake(true, "saved")}
+      active={() => true}
+      apple
+    />,
+  );
+  expect(
+    screen.queryByRole("link", { name: "console.typesafe.ai" }),
+  ).not.toBeInTheDocument();
+});

@@ -403,6 +403,11 @@ const sameCommunity = (relay: string) => {
   }
 };
 
+/** How long a community's session waits to read its server again after a
+ * failed read, doubling up to the cap. */
+const RETRY_MS = 1_000;
+const MAX_RETRY_MS = 60_000;
+
 /** One sign-in server's session, for a community's sign-in prompt or its
  * Settings row. Snapshots follow its server, whichever event stream native
  * publishes them on. */
@@ -420,12 +425,16 @@ class CommunitySession implements FederatedIdentity {
   }) as SessionSnapshot;
   private readonly listeners = new Set<() => void>();
   private started = false;
+  private disposed = false;
+  private retry: ReturnType<typeof setTimeout> | undefined;
   private epoch = 0;
   private readonly unlistens: Promise<() => void>[] = [];
   constructor(private readonly target: Target) {}
   /** Releases its native event listeners, including ones still registering. */
   dispose() {
     this.started = true;
+    this.disposed = true;
+    clearTimeout(this.retry);
     for (const unlisten of this.unlistens.splice(0))
       void unlisten.then((release) => release());
   }
@@ -446,18 +455,22 @@ class CommunitySession implements FederatedIdentity {
           if (id && payload.authority?.id === id) this.accept(payload);
         }).catch(() => () => {}),
       );
-    // As for the build's own session: a first read that fails settles as
-    // unavailable rather than restoring forever, since a community's
-    // events can't reach it before it knows its server. Signing in or a
-    // recheck reads it again.
+    this.read(RETRY_MS);
+  }
+  /** The first read. One that fails leaves the server unknown, still
+   * restoring, so nothing is sent to another server or provider: a
+   * community's events can't reach it before it knows its server, so it
+   * reads again, waiting longer each time. Signing in or a recheck reads it
+   * sooner. */
+  private read(wait: number) {
     const epoch = this.epoch;
     void this.operation("federated_identity_snapshot").catch(() => {
-      if (this.epoch === epoch)
-        this.accept({
-          ...this.state,
-          status: "unavailable",
-          failure: "native-unavailable",
-        });
+      if (this.disposed || this.epoch !== epoch) return;
+      this.retry = setTimeout(() => {
+        this.retry = undefined;
+        if (!this.disposed && this.epoch === epoch)
+          this.read(Math.min(wait * 2, MAX_RETRY_MS));
+      }, wait);
     });
   }
   communityRequiresSignIn = communityRequiresSignIn;
