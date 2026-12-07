@@ -12,9 +12,10 @@ export function providerState(state: LoginSnapshot): AgentProviderSnapshot {
           attentionDescription: "Unavailable for this account",
         };
   if (state.status === "pending")
-    // A check with no browser step, such as finding the community's sign-in
-    // server, has nothing to cancel, so its dialog can close.
-    return state.checking
+    // Finding the community's sign-in server runs no session, so its dialog
+    // can close. Any other pending state may be a sign-in that goes on to
+    // open the browser, such as one restoring a saved sign-in first.
+    return state.serverUnknown
       ? { readiness: "checking" }
       : { readiness: "checking", blocking: true };
   return { readiness: "attention", attentionLabel: "Log in to Builderlab" };

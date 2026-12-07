@@ -31,6 +31,9 @@ export type LoginSnapshot = Readonly<{
   /** Pending with no browser step, such as restoring a saved sign-in or
    * reading its account; it cannot be cancelled. */
   checking?: boolean;
+  /** Pending only because the community's sign-in server is not yet known;
+   * no session runs, so nothing waits to be cancelled. */
+  serverUnknown?: boolean;
   /** Signing out a rejected account failed; Try again retries it. */
   retrySignOut?: boolean;
   /** Signed in, and re-reading the account's permissions; `account` holds
@@ -480,6 +483,7 @@ const unresolved = (): never => {
 const PENDING_STATE: LoginSnapshot = Object.freeze({
   status: "pending",
   checking: true,
+  serverUnknown: true,
 });
 /** The selected community's session while its sign-in server is unknown. */
 export const PENDING: BuilderlabSession = Object.freeze({
