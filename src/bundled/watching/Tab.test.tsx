@@ -1659,7 +1659,14 @@ it("shows a fired timer's wake as activity", () => {
     relay: origin,
     name: "Ada",
     attentionEnabled: true,
-    timers: {},
+    timers: {
+      "watch/tick": {
+        armedAt: 1,
+        nextDue: Math.floor(Date.now() / 1000) + 3600,
+        used: 1,
+        delivery: "uncertain",
+      },
+    },
     attentionHistory: {
       "watch/tick": {
         lastWokeAt: 1,
@@ -1706,6 +1713,7 @@ it("shows a fired timer's wake as activity", () => {
   render(
     React.createElement(createTab(ctx), { agent: { key: "membership-a" } }),
   );
+  expect(screen.getByText("Delivery uncertain")).toBeTruthy();
   // A timer's button names its schedule, so timers under one Interest differ.
   fireEvent.click(
     screen.getByRole("button", {

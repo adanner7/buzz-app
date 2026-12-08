@@ -261,6 +261,7 @@ export function fileStore(
     return done;
   };
   return Object.freeze({
+    ...(read && { durableTimerHandoff: true as const }),
     keys: () => [...items.keys()],
     get: (key: string) => items.get(key) ?? null,
     read: async (key: string) => {

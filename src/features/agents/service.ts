@@ -1429,6 +1429,7 @@ export class AgentsService extends Service implements Agents {
       },
       changing: (key) => this.changing.has(key),
       revision: (key, slug) => this.attentionRevision(key, slug),
+      durableTimerHandoff: this.storage.durableTimerHandoff === true,
       timers: (key) => this.timersOf(key),
       progress: (key, ran) => this.progress(key, ran),
       start: async (agent) => {

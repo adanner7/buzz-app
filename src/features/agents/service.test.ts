@@ -9734,6 +9734,112 @@ const tick = {
   },
 } as const;
 
+it.each(["before handoff", "completed", "during handoff"] as const)(
+  "recovers a desktop reminder after restart %s",
+  async (at) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const disk = new Map<string, string>();
+    const open = () =>
+      fileStore(
+        new Map(disk),
+        async (key, value) => {
+          if (value === null) disk.delete(key);
+          else disk.set(key, value);
+        },
+        undefined,
+        async (key) => disk.get(key) ?? null,
+      );
+    const root = "e".repeat(64);
+    const roots = [event(root, { tags: [["h", channel]] })];
+    const timer = {
+      ...tick["watch/tick"],
+      channel,
+      root,
+      max_occurrences: 1,
+    } as const;
+    const lookup = runnerGate<RelayEvent[]>();
+    const enteredLookup = runnerGate();
+    const completion = runnerGate<{ ok: boolean }>();
+    const answer = vi.fn((delivery: Delivery<Config>) => {
+      if (at === "during handoff") delivery.workingUntil(completion.promise);
+    });
+    const launch = (
+      lookupRoot: () => Promise<RelayEvent[]>,
+      handle?: AgentType<Config>["run"],
+    ) =>
+      setup({
+        identities: [echo],
+        storage: open(),
+        answer: handle,
+        extend: ({ native }) => {
+          const query = native.query.getMockImplementation();
+          native.query.mockImplementation(async (member, filters) =>
+            (filters as ReadFilter[]).some((filter) =>
+              filter.ids?.includes(root),
+            )
+              ? lookupRoot()
+              : ((await query?.(member, filters)) ?? []),
+          );
+        },
+      });
+    const first = await launch(async () => {
+      enteredLookup.resolve();
+      return at === "before handoff" ? lookup.promise : roots;
+    }, answer);
+    try {
+      await first.service.save(bot, {
+        attentionEnabled: true,
+        attention: { "watch/tick": timer },
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await enteredLookup.promise;
+      if (at === "before handoff") expect(answer).not.toHaveBeenCalled();
+      else await vi.waitFor(() => expect(answer).toHaveBeenCalledOnce());
+      if (at === "completed")
+        await vi.waitFor(() =>
+          expect(
+            first.service.find(bot)?.attention["watch/tick"],
+          ).toBeUndefined(),
+        );
+    } finally {
+      await first.ctx.fiber.dispose();
+      lookup.resolve(roots);
+      completion.resolve({ ok: true });
+    }
+
+    const second = await launch(async () => roots);
+    try {
+      await vi.advanceTimersByTimeAsync(10_000);
+      if (at === "before handoff")
+        await vi.waitFor(() => expect(second.run).toHaveBeenCalledOnce());
+      else expect(second.run).not.toHaveBeenCalled();
+      const restarted = second.service.find(bot);
+      if (at === "during handoff") {
+        expect(restarted?.timers["watch/tick"]).toMatchObject({
+          used: 1,
+          delivery: "uncertain",
+        });
+        await second.service.save(bot, {
+          attention: {
+            "watch/tick": { ...timer, armed_at: Math.floor(Date.now() / 1000) },
+          },
+          restart: ["watch/tick"],
+        });
+        expect(second.service.find(bot)?.timers["watch/tick"]).toMatchObject({
+          used: 0,
+        });
+        expect(
+          second.service.find(bot)?.timers["watch/tick"]?.delivery,
+        ).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(65_000);
+        await vi.waitFor(() => expect(second.run).toHaveBeenCalledOnce());
+      } else expect(restarted?.attention["watch/tick"]).toBeUndefined();
+    } finally {
+      await second.ctx.fiber.dispose();
+    }
+  },
+);
+
 it("records each timer wake in its activity", async () => {
   vi.useFakeTimers({ now: 1_000_000 });
   const { service, run } = await setup();

@@ -25,6 +25,8 @@ import { loadedRoute, savedRoute } from "./synced-route";
  * It rejects when the write was not saved, and the copy then holds the saved
  * value again. A caller that must know a value is saved awaits the write. */
 export type AgentStore = Readonly<{
+  /** Stores timer progress durably across desktop restarts. */
+  durableTimerHandoff?: true;
   keys(): readonly string[];
   get(key: string): string | null;
   /** Reads saved state after this program's pending writes to the key. */
@@ -346,7 +348,10 @@ function readRecord(
       attention[slug]?.value.type === "timer" &&
       [state?.armedAt, state?.nextDue, state?.used].every(Number.isSafeInteger)
     )
-      timers[slug] = state;
+      timers[slug] =
+        state.delivery === "handing-off"
+          ? { ...state, delivery: "uncertain" }
+          : state;
   return {
     pubkey: key,
     attention,
@@ -611,13 +616,17 @@ export type TimerProgress = Readonly<
   Record<string, Readonly<{ seen?: TimerState | undefined; next: TimerState }>>
 >;
 
-const sameState = (a: TimerState | undefined, b: TimerState | undefined) =>
+export const sameTimerState = (
+  a: TimerState | undefined,
+  b: TimerState | undefined,
+) =>
   a === b ||
   (!!a &&
     !!b &&
     a.armedAt === b.armedAt &&
     a.nextDue === b.nextDue &&
-    a.used === b.used);
+    a.used === b.used &&
+    a.delivery === b.delivery);
 
 /** `record` with a timer pass's progress, or undefined when that changes
  * nothing. A timer whose state is still what the pass saw takes the pass's
@@ -633,12 +642,12 @@ export function withProgress(
     if (record.attention[slug]?.value.type !== "timer") continue;
     const state = timers[slug];
     const kept =
-      !state || sameState(state, seen)
+      !state || sameTimerState(state, seen)
         ? next
         : seen
           ? { ...state, used: state.used + next.used - seen.used }
           : state;
-    if (!sameState(kept, state)) timers = { ...timers, [slug]: kept };
+    if (!sameTimerState(kept, state)) timers = { ...timers, [slug]: kept };
   }
   return timers === (record.timers ?? {}) ? undefined : { ...record, timers };
 }
