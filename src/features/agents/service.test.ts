@@ -12124,7 +12124,8 @@ it("shows a key it cannot read as unreadable, and one the service refuses as ref
   jev.status.mockRejectedValueOnce(new Error("locked"));
   const { service, typesafe, run, emit } = await classifiedAgent(jev);
   await vi.waitFor(() => expect(typesafe.snapshot()).toBe("unreadable"));
-  expect(service.classifier()).toBe("unavailable");
+  // Unconfirmed: the classifier still asks it, so it is reported available.
+  expect(service.classifier(agentRelay)).toBe("available");
   // Unreadable is not missing: native is still asked, and its answer shows
   // the key is saved.
   emit({ events: [event("a")] });
@@ -12134,7 +12135,7 @@ it("shows a key it cannot read as unreadable, and one the service refuses as ref
     classifier: { outcome: "passed" },
   });
   expect(typesafe.snapshot()).toBe("saved");
-  expect(service.classifier()).toBe("available");
+  expect(service.classifier(agentRelay)).toBe("available");
   jev.decide.mockResolvedValueOnce(failure("unauthorized"));
   emit({ events: [event("b")] });
   await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
@@ -12264,23 +12265,6 @@ it("a provider that never finishes checking its setup does not hold an event for
   expect(run.mock.calls[0]?.[0].trigger).toMatchObject({
     classifier: { outcome: "not-run" },
   });
-});
-
-it("a failed read of the key's status does not stop a saved key from classifying", async () => {
-  const jev = fakeJev();
-  jev.status.mockRejectedValueOnce(new Error("The Keychain is locked"));
-  const { service, run, emit } = await classifiedAgent(jev);
-  // Unconfirmed: the classifier still asks it, so it is reported available.
-  await vi.waitFor(() =>
-    expect(service.classifier(agentRelay)).toBe("available"),
-  );
-  emit({ events: [event("w")] });
-  await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
-  expect(jev.decide).toHaveBeenCalledOnce();
-  expect(run.mock.calls[0]?.[0].trigger).toMatchObject({
-    classifier: { outcome: "passed" },
-  });
-  expect(service.classifier(agentRelay)).toBe("available");
 });
 
 it("keeps a key removed while a call that used it ran shown as missing", async () => {
