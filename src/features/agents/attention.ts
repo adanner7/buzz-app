@@ -469,12 +469,16 @@ export function watchMatches(watch: EventWatch, event: EventData): boolean {
   );
 }
 
+// The live handoff identity survives schedule edits and is omitted from JSON.
+export const timerHandoffId = Symbol("timerHandoffId");
+
 /** Runtime schedule state for one timer. Not config: it never leaves the runner. */
 export type TimerState = Readonly<{
   armedAt: number;
   nextDue: number;
   used: number;
   delivery?: "handing-off" | "uncertain";
+  [timerHandoffId]?: symbol;
 }>;
 /** The timer's first occurrence after `after`: one interval later, or the
  * schedule's next local time. */

@@ -9734,111 +9734,146 @@ const tick = {
   },
 } as const;
 
-it.each(["before handoff", "completed", "during handoff"] as const)(
-  "recovers a desktop reminder after restart %s",
-  async (at) => {
-    vi.useFakeTimers({ now: 1_000_000 });
-    const disk = new Map<string, string>();
-    const open = () =>
-      fileStore(
-        new Map(disk),
-        async (key, value) => {
-          if (value === null) disk.delete(key);
-          else disk.set(key, value);
-        },
-        undefined,
-        async (key) => disk.get(key) ?? null,
-      );
-    const root = "e".repeat(64);
-    const roots = [event(root, { tags: [["h", channel]] })];
-    const timer = {
-      ...tick["watch/tick"],
-      channel,
-      root,
-      max_occurrences: 1,
-    } as const;
-    const lookup = runnerGate<RelayEvent[]>();
-    const enteredLookup = runnerGate();
-    const completion = runnerGate<{ ok: boolean }>();
-    const answer = vi.fn((delivery: Delivery<Config>) => {
-      if (at === "during handoff") delivery.workingUntil(completion.promise);
+it.each([
+  "before handoff",
+  "completed",
+  "during handoff",
+  "completed after a schedule edit",
+] as const)("recovers a desktop reminder after restart %s", async (at) => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const disk = new Map<string, string>();
+  const open = (files: Map<string, string>) =>
+    fileStore(
+      new Map(files),
+      async (key, value) => {
+        if (value === null) files.delete(key);
+        else files.set(key, value);
+      },
+      undefined,
+      async (key) => files.get(key) ?? null,
+    );
+  const root = "e".repeat(64);
+  const roots = [event(root, { tags: [["h", channel]] })];
+  const timer = {
+    ...tick["watch/tick"],
+    channel,
+    root,
+    max_occurrences: 1,
+  } as const;
+  const lookup = runnerGate<RelayEvent[]>();
+  const enteredLookup = runnerGate();
+  const completion = runnerGate<{ ok: boolean }>();
+  const answer = vi.fn((delivery: Delivery<Config>) => {
+    if (at === "during handoff" || at === "completed after a schedule edit")
+      delivery.workingUntil(completion.promise);
+  });
+  const launch = (
+    files: Map<string, string>,
+    lookupRoot: () => Promise<RelayEvent[]>,
+    handle?: AgentType<Config>["run"],
+  ) =>
+    setup({
+      identities: [echo],
+      storage: open(files),
+      answer: handle,
+      extend: ({ native }) => {
+        const query = native.query.getMockImplementation();
+        native.query.mockImplementation(async (member, filters) =>
+          (filters as ReadFilter[]).some((filter) => filter.ids?.includes(root))
+            ? lookupRoot()
+            : ((await query?.(member, filters)) ?? []),
+        );
+      },
     });
-    const launch = (
-      lookupRoot: () => Promise<RelayEvent[]>,
-      handle?: AgentType<Config>["run"],
-    ) =>
-      setup({
-        identities: [echo],
-        storage: open(),
-        answer: handle,
-        extend: ({ native }) => {
-          const query = native.query.getMockImplementation();
-          native.query.mockImplementation(async (member, filters) =>
-            (filters as ReadFilter[]).some((filter) =>
-              filter.ids?.includes(root),
-            )
-              ? lookupRoot()
-              : ((await query?.(member, filters)) ?? []),
-          );
-        },
-      });
-    const first = await launch(async () => {
+  const first = await launch(
+    disk,
+    async () => {
       enteredLookup.resolve();
       return at === "before handoff" ? lookup.promise : roots;
-    }, answer);
-    try {
-      await first.service.save(bot, {
-        attentionEnabled: true,
-        attention: { "watch/tick": timer },
-      });
-      await vi.advanceTimersByTimeAsync(60_000);
-      await enteredLookup.promise;
-      if (at === "before handoff") expect(answer).not.toHaveBeenCalled();
-      else await vi.waitFor(() => expect(answer).toHaveBeenCalledOnce());
-      if (at === "completed")
-        await vi.waitFor(() =>
-          expect(
-            first.service.find(bot)?.attention["watch/tick"],
-          ).toBeUndefined(),
-        );
-    } finally {
-      await first.ctx.fiber.dispose();
-      lookup.resolve(roots);
-      completion.resolve({ ok: true });
-    }
-
-    const second = await launch(async () => roots);
-    try {
-      await vi.advanceTimersByTimeAsync(10_000);
-      if (at === "before handoff")
-        await vi.waitFor(() => expect(second.run).toHaveBeenCalledOnce());
-      else expect(second.run).not.toHaveBeenCalled();
-      const restarted = second.service.find(bot);
-      if (at === "during handoff") {
-        expect(restarted?.timers["watch/tick"]).toMatchObject({
-          used: 1,
-          delivery: "uncertain",
-        });
-        await second.service.save(bot, {
-          attention: {
-            "watch/tick": { ...timer, armed_at: Math.floor(Date.now() / 1000) },
-          },
-          restart: ["watch/tick"],
-        });
-        expect(second.service.find(bot)?.timers["watch/tick"]).toMatchObject({
-          used: 0,
-        });
+    },
+    answer,
+  );
+  let crashDisk: Map<string, string>;
+  try {
+    await first.service.save(bot, {
+      attentionEnabled: true,
+      attention: { "watch/tick": timer },
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await enteredLookup.promise;
+    if (at === "before handoff") expect(answer).not.toHaveBeenCalled();
+    else await vi.waitFor(() => expect(answer).toHaveBeenCalledOnce());
+    if (at === "completed")
+      await vi.waitFor(() =>
         expect(
-          second.service.find(bot)?.timers["watch/tick"]?.delivery,
-        ).toBeUndefined();
-        await vi.advanceTimersByTimeAsync(65_000);
-        await vi.waitFor(() => expect(second.run).toHaveBeenCalledOnce());
-      } else expect(restarted?.attention["watch/tick"]).toBeUndefined();
-    } finally {
-      await second.ctx.fiber.dispose();
+          first.service.find(bot)?.attention["watch/tick"],
+        ).toBeUndefined(),
+      );
+    if (at === "completed after a schedule edit") {
+      const { interval_secs: _, ...scheduled } = timer;
+      await first.service.save(bot, {
+        attention: {
+          "watch/tick": {
+            ...scheduled,
+            schedule: { time: "01:00", time_zone: "UTC" },
+          },
+        },
+      });
+      completion.resolve({ ok: true });
+      await vi.waitFor(() =>
+        expect(
+          first.service.find(bot)?.timers["watch/tick"]?.delivery,
+        ).toBeUndefined(),
+      );
     }
-  },
-);
+    crashDisk = new Map(disk);
+    if (at === "during handoff")
+      expect(crashDisk.get(`buzz.agent.v1:${bot}`)).toContain(
+        '"delivery":"handing-off"',
+      );
+  } finally {
+    await first.ctx.fiber.dispose();
+    lookup.resolve(roots);
+    completion.resolve({ ok: true });
+  }
+
+  const second = await launch(crashDisk, async () => roots);
+  try {
+    await vi.advanceTimersByTimeAsync(10_000);
+    if (at === "before handoff")
+      await vi.waitFor(() => expect(second.run).toHaveBeenCalledOnce());
+    else expect(second.run).not.toHaveBeenCalled();
+    const restarted = second.service.find(bot);
+    if (at === "during handoff") {
+      expect(restarted?.timers["watch/tick"]).toMatchObject({
+        used: 1,
+        delivery: "uncertain",
+      });
+      await second.service.save(bot, {
+        attention: {
+          "watch/tick": { ...timer, armed_at: Math.floor(Date.now() / 1000) },
+        },
+        restart: ["watch/tick"],
+      });
+      expect(second.service.find(bot)?.timers["watch/tick"]).toMatchObject({
+        used: 0,
+      });
+      expect(
+        second.service.find(bot)?.timers["watch/tick"]?.delivery,
+      ).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(65_000);
+      await vi.waitFor(() => expect(second.run).toHaveBeenCalledOnce());
+    } else if (at === "completed after a schedule edit") {
+      expect(restarted?.timers["watch/tick"]).toEqual({
+        armedAt: timer.armed_at,
+        used: 1,
+        nextDue: 3600,
+      });
+    } else expect(restarted?.attention["watch/tick"]).toBeUndefined();
+  } finally {
+    await second.ctx.fiber.dispose();
+  }
+});
 
 it("shows uncertainty when a desktop reminder's active runner is replaced", async () => {
   vi.useFakeTimers({ now: 1_000_000 });
