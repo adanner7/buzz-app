@@ -74,7 +74,6 @@ import {
   sourceCompleted,
   sourceSignature,
   nextOccurrence,
-  timerHandoffId,
   timerSpent,
   timerState,
   type TimerState,
@@ -337,8 +336,12 @@ export type MentionDelivery =
       reason: "unavailable" | "not-owner" | "tagged" | "delivered" | "busy";
     }>;
 type WakeDropReason = Extract<WakeOutcome, { status: "dropped" }>["reason"];
+// The live handoff identity survives schedule edits and is omitted from JSON.
+const timerHandoffId = Symbol("timerHandoffId");
+type HandoffTimerState = TimerState & { readonly [timerHandoffId]: symbol };
+
 type Job = {
-  timerHandoff?: { due: TimerState; next: TimerState };
+  timerHandoff?: { due: TimerState; next: HandoffTimerState };
   work?: ReturnType<LocalAgentActivity["begin"]>;
   trigger: Trigger;
   channelId?: string;
@@ -4750,7 +4753,11 @@ export class AgentRunners {
             await this.host.change(agent.key, (record) => {
               const state = record.timers?.[slug];
               const { due, next } = timerHandoff;
-              if (!state || state[timerHandoffId] !== next[timerHandoffId])
+              if (
+                !state ||
+                !(timerHandoffId in state) ||
+                state[timerHandoffId] !== next[timerHandoffId]
+              )
                 return record;
               const { delivery: _, [timerHandoffId]: _id, ...finished } = state;
               let settled: TimerState = finished;
