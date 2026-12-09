@@ -634,6 +634,16 @@ fn federated_sign_in(
     .flatten()
 }
 
+/// The sign-in server that covers `relay`, if one does: `server_for` falls
+/// back to the build's own server, which may not.
+fn covering(fi: &FederatedIdentity, relay: &str) -> Option<FederatedIdentity> {
+    fi.server_for(relay).ok().filter(|server| {
+        server
+            .config()
+            .is_some_and(|config| config.matches_relay(relay) == Ok(true))
+    })
+}
+
 /// Builderlab with the native session of the sign-in server for the
 /// request's community, chosen by its host as for the community's other
 /// calls. Only the session the caller started under may answer: a sign-out
@@ -660,15 +670,9 @@ async fn decide_federated(
             reason: Failure::InvalidRequest,
         };
     };
-    // Nor is one for a community no sign-in server covers (`server_for`
-    // falls back to the build's own server): there is no account to sign in
-    // with there.
-    let covering = fi.server_for(&relay).ok().filter(|server| {
-        server
-            .config()
-            .is_some_and(|config| config.matches_relay(&relay) == Ok(true))
-    });
-    let Some(fi) = covering else {
+    // Nor is one for a community no sign-in server covers: there is no
+    // account to sign in with there.
+    let Some(fi) = covering(fi, &relay) else {
         return ended;
     };
     let fi = &fi;
@@ -729,7 +733,14 @@ pub(crate) async fn decide(
     // An FI build names its native session by revision; the token stays here.
     if let Some(revision) = federated {
         federated_alone(backend, broker.is_some())?;
-        if fi.device_bound(&revision) {
+        // The community's own sign-in server answers, so its session is the
+        // one that must not be device-bound.
+        let server = request
+            .community
+            .as_deref()
+            .and_then(|community| canonical_relay(community).ok())
+            .and_then(|relay| covering(&fi, &relay));
+        if server.is_some_and(|server| server.device_bound(&revision)) {
             return Err(DEVICE_BOUND.into());
         }
         return Ok(decide_federated(&host, &keys, &fi, &revision, request).await);

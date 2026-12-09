@@ -26,6 +26,7 @@ import {
   nativeBuilderlabDecide,
   offerBuilderlabDecisions,
   type BuilderlabDecide,
+  type CommunityDecisionSessions,
 } from "./decisions";
 import { PENDING, type CommunitySessions, type Credential } from "./session";
 import type { FederatedIdentity } from "../../features/federated-identity/service";
@@ -460,6 +461,52 @@ it("waits for a community's sign-in server to be restored before choosing who an
   expect(native).toHaveBeenCalledOnce();
   expect(typesafe).not.toHaveBeenCalled();
   await Promise.all([builderlab.dispose(), fallback.dispose()]);
+});
+
+it("refuses only the community whose own sign-in is device-bound, and says why there", async () => {
+  const BLOCK = "wss://block.example";
+  const PUBLIC = "wss://public.example";
+  const build = createTestSession(async () => credential("build"));
+  const signedIn = createTestSession(async () => credential("block"));
+  await build.signIn();
+  await signedIn.signIn();
+  // Block's server signed in with a device-bound session; the build's did not.
+  const bound = { ...signedIn.snapshot(), deviceBound: true };
+  const block: BuilderlabSession = { ...signedIn, snapshot: () => bound };
+  const communities: CommunityDecisionSessions = {
+    communities: () => [PUBLIC, BLOCK],
+    forCommunity: (relay) => (relay === BLOCK ? block : build),
+    subscribe: () => () => {},
+  };
+  const decide = vi.fn<BuilderlabDecide>(async () => ({
+    outcome: "answered",
+    backend: "builderlab",
+    model: "builderlab-1",
+    answers: { a: { type: "yes_no", probability: 0.7 } },
+  }));
+  const provider = builderlabProvider(build, decide, undefined, communities);
+  expect(provider.status(BLOCK)).toBe("needs-setup");
+  expect(provider.status(PUBLIC)).toBe("ready");
+  await expect(
+    provider.decide({ ...request, community: BLOCK }, { signal }),
+  ).resolves.toEqual({ outcome: "failed", reason: "unavailable" });
+  expect(decide).not.toHaveBeenCalled();
+  await expect(
+    provider.decide({ ...request, community: PUBLIC }, { signal }),
+  ).resolves.toMatchObject({ outcome: "answered" });
+  expect(decide).toHaveBeenCalledTimes(1);
+  const Settings = provider.Settings as NonNullable<typeof provider.Settings>;
+  const { unmount } = render(
+    <Settings active={() => true} community={BLOCK} />,
+  );
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    "Decisions are not available with device-bound sign-in.",
+  );
+  unmount();
+  render(<Settings active={() => true} community={PUBLIC} />);
+  expect(screen.queryByRole("status")).toBeNull();
+  build.dispose();
+  signedIn.dispose();
 });
 
 it("answers each community with its own sign-in server's account, and leaves the rest to TypeSafe", async () => {
