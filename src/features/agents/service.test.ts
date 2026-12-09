@@ -11950,7 +11950,9 @@ it("runs a watch's classifier after its selectors and passes the event with each
 it("lists a wake its classifier is checking as held, and never runs it once cancelled", async () => {
   const jev = fakeJev();
   const { service, run, emit } = await classifiedAgent(jev);
-  await vi.waitFor(() => expect(service.classifier()).toBe("available"));
+  await vi.waitFor(() =>
+    expect(service.classifier(agentRelay)).toBe("available"),
+  );
   const { attention } = await handleOf(run, emit);
   let answer!: (result: DecisionResult) => void;
   jev.decide.mockImplementationOnce(
