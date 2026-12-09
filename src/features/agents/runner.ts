@@ -3736,12 +3736,17 @@ export class AgentRunners {
     if (!agent.attentionEnabled) return [];
     const now = seconds();
     const timers = this.host.timers(agent.key);
+    // An occurrence whose turn started is counted once its handoff is saved.
+    const running = new Set(
+      [...runner.active.values()].map(({ job }) => job.wake),
+    );
     const due: WakeSummary[] = [];
     for (const object of Object.values(agent.attention)) {
       const timer = object.value;
       if (timer.type !== "timer" || !timer.enabled) continue;
       const state = timerState(timer, timers[object.slug], now);
       if (now < state.nextDue || timerSpent(timer, state, now)) continue;
+      if (running.has(timerWakeId(object.slug, state.nextDue))) continue;
       const member = timer.channel
         ? this.host.member(agent, { tags: [["h", timer.channel]] })
         : true;
