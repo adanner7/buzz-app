@@ -202,7 +202,7 @@ it("is unavailable with a device-bound sign-in, and says why", async () => {
   await session.signIn();
   await expect.poll(() => session.snapshot().status).toBe("signed-in");
   const decide = vi.fn<BuilderlabDecide>();
-  const provider = builderlabProvider(session, true, decide);
+  const provider = builderlabProvider(session, decide);
   expect(provider.status()).toBe("needs-setup");
   await expect(provider.decide(request, { signal })).resolves.toEqual({
     outcome: "failed",

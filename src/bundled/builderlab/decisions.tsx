@@ -311,8 +311,8 @@ export function builderlabProvider(
 }
 
 /** Why one community's Builderlab account can't answer, if it can't: it is
- * not signed in, which Builderlab's own settings do, or it may not use
- * decisions. */
+ * not signed in, which Builderlab's own settings do, it signed in with a
+ * device-bound session, or it may not use decisions. */
 function BuilderlabDecisionsState({
   session,
   active,
@@ -346,6 +346,12 @@ function BuilderlabDecisionsState({
             .
           </>
         )}
+      </p>
+    );
+  if (state.deviceBound)
+    return (
+      <p role="status" className="m-0 text-body-sm text-secondary">
+        Decisions are not available with device-bound sign-in.
       </p>
     );
   if (state.checkingPermissions || state.account?.canUseBuilderlabDecisions)
