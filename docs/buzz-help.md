@@ -441,6 +441,12 @@ if that desktop app is up and running.
   and opening it shows the whole file highlighted in a side panel. A line or
   range link (`#L42-L60`) also gets a card with those lines under the message.
   Private files need the `gh` CLI signed in (desktop only).
+- **Online documents.** With the Online documents plugin on (off by default),
+  links to Google Docs, Sheets, Slides and Drive, Microsoft 365 (SharePoint
+  and OneDrive), and GitHub Markdown files open beside the conversation in
+  Buzz's browser view where available (today, the macOS app), read-only first
+  with a **View** / **Edit** switch and **Open in browser**. Elsewhere they
+  open in your default browser.
 
 - **Video speed.** The speed control opens a menu of playback speeds.
   Option-click (Alt-click) it to toggle the speed instead of picking from the
