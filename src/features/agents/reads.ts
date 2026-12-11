@@ -172,7 +172,7 @@ export function ownerReads(
     relayAuthor: () => session.relayAuthor,
     searchFrom: () => session.searchFrom,
     soloChat: (owner: string, channelId: string, signal: AbortSignal) =>
-      soloChat(() => relay, owner, channelId, signal),
+      soloChat(() => relay, owner, channelId, signal, pubkey),
     canvas: (channelId: string, owner: string) =>
       ownerCanvas(
         session.canvas,
@@ -218,6 +218,45 @@ export function readyOwnerReads(
   what = "Workflow request",
   agentReads?: () => AgentReads | undefined,
 ): Promise<AgentReads> {
+  return readyReads(
+    [agent.owner],
+    relay,
+    agent,
+    signal,
+    channelId,
+    what,
+    agentReads,
+  );
+}
+/** `readyOwnerReads` of a session signed in as the agent's owner or as the
+ * agent itself, as an agent's own turns may be. */
+export function readyAgentReads(
+  relay: RelayData | undefined,
+  agent: Readonly<{ relay: string; owner: string; pubkey: string }>,
+  signal: AbortSignal,
+  channelId?: string,
+  what = "Workflow request",
+  agentReads?: () => AgentReads | undefined,
+): Promise<AgentReads> {
+  return readyReads(
+    [agent.owner, agent.pubkey],
+    relay,
+    agent,
+    signal,
+    channelId,
+    what,
+    agentReads,
+  );
+}
+function readyReads(
+  viewers: readonly string[],
+  relay: RelayData | undefined,
+  agent: Readonly<{ relay: string; owner: string; pubkey: string }>,
+  signal: AbortSignal,
+  channelId: string | undefined,
+  what: string,
+  agentReads: (() => AgentReads | undefined) | undefined,
+): Promise<AgentReads> {
   const unavailable = () =>
     new Error(`${what} could not start: its community is no longer connected.`);
   let origin: string;
@@ -226,7 +265,7 @@ export function readyOwnerReads(
   } catch {
     return Promise.reject(unavailable());
   }
-  const scope = relayPartition(origin, agent.owner);
+
   // The reads, `pending` while the community reconnects or lists its
   // channels, or undefined when it will not become ready here.
   const pending = Symbol();
@@ -236,8 +275,9 @@ export function readyOwnerReads(
     if (snapshot.status === "ready" && !snapshot.cached) {
       if (
         snapshot.origin !== origin ||
-        snapshot.viewer !== agent.owner ||
-        snapshot.scope !== scope
+        !snapshot.viewer ||
+        !viewers.includes(snapshot.viewer) ||
+        snapshot.scope !== relayPartition(origin, snapshot.viewer)
       )
         return undefined;
       const { channels } = snapshot.session;
