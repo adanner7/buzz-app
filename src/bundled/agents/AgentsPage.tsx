@@ -58,6 +58,7 @@ import { AgentCard, AgentPortrait, TeamCard } from "./AgentCard";
 import { AgentInventoryDrag, DraggableAgentRow } from "./AgentInventoryDrag";
 import { useAgentOrder } from "./agent-order";
 import { AgentCreateDialog, TypeIcon } from "./AgentCreateDialog";
+import { pairingAvailable } from "../../features/pairing/client";
 import { AddRemoteAgentsDialog } from "./AddRemoteAgentsDialog";
 import { RemoteAgentTabs } from "./RemoteAgentTabs";
 import { NewAgentTile } from "./NewAgentTile";
@@ -296,6 +297,9 @@ export function AgentsPage({
     discoveryIncomplete ||
     legacy.teams.length + teamsToJoin(snapshot.teams, joinable).length > 0;
   const firstAgent = snapshot.status === "ready" && !snapshot.agents.length;
+  // Pairing a server needs the desktop's own account keys.
+  const canAddRemote =
+    snapshot.status === "ready" && !!connection.viewer && pairingAvailable();
   const [localProviderKey, setLocalProviderKey] = useState<string>();
   const routed = !!navigation && !!navigator;
   const providerKey = routed
@@ -585,7 +589,7 @@ export function AgentsPage({
           <DownloadIcon size={16} aria-hidden="true" /> Import an agent
         </MenuItem>
         <MenuItem
-          disabled={snapshot.status !== "ready" || !connection.viewer}
+          disabled={!canAddRemote}
           onClick={() => setAddingRemote(true)}
         >
           <PlusIcon size={16} aria-hidden="true" /> Add remote agents
@@ -638,6 +642,12 @@ export function AgentsPage({
           onClick={openImport}
         />
       )}
+      <NewAgentTile
+        label="Add remote agents"
+        secondary
+        disabled={!canAddRemote}
+        onClick={() => setAddingRemote(true)}
+      />
     </div>
   );
   // Teams have no marketplace, so New team offers only making and importing.
@@ -904,7 +914,9 @@ export function AgentsPage({
             <Teams
               agents={agents}
               saved={snapshot.agents.filter(
-                (agent) => agent.place !== "elsewhere" && !agent.unfinished,
+                (agent) =>
+                  (agent.place !== "elsewhere" || agent.selfHosted) &&
+                  !agent.unfinished,
               )}
               teams={teams}
               editing={editing}
