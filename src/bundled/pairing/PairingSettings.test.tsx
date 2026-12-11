@@ -38,6 +38,7 @@ it.each([
     }));
     const native = {
       account: vi.fn(async () => "a".repeat(64)),
+      startAgents: vi.fn(async () => {}),
       start: vi.fn(async () => {}),
       status: vi.fn(async (): Promise<PairingStatus> => ({ phase: "idle" })),
       cancel: vi.fn(
@@ -105,6 +106,7 @@ it.each([true, false])(
     let status: PairingStatus = { phase: "idle" };
     const native = {
       account: vi.fn(async () => viewer),
+      startAgents: vi.fn(async () => {}),
       start: vi.fn<PairingNative["start"]>(async () => {
         status = { phase: "qr", svg: "<svg/>", uri: "nostrpair://fixture" };
       }),
@@ -190,6 +192,7 @@ it.each(["uncertain", "cancelled"] as const)(
     let status: PairingStatus = { phase: "idle" };
     const native = {
       account: vi.fn(async () => viewer),
+      startAgents: vi.fn(async () => {}),
       start: vi.fn<PairingNative["start"]>(async () => {
         status = { phase: "qr", svg: "<svg/>", uri: "nostrpair://fixture" };
       }),
@@ -311,6 +314,7 @@ it("copies the current QR and explains phone verification", async () => {
   };
   const native = {
     account: vi.fn(async () => viewer),
+    startAgents: vi.fn(async () => {}),
     start: vi.fn(async () => {}),
     status: vi.fn(async () => status),
     confirm: vi.fn(async () => {}),
@@ -392,6 +396,7 @@ it("rejects a mismatch and requires explicit retry", async () => {
   };
   const native = {
     account: vi.fn(async () => viewer),
+    startAgents: vi.fn(async () => {}),
     start: vi.fn(async () => {}),
     status: vi.fn(async () => status),
     confirm: vi.fn(async () => {}),
@@ -455,6 +460,7 @@ it("keeps rejection progress truthful until native denial finishes", async () =>
   };
   const native = {
     account: vi.fn(async () => viewer),
+    startAgents: vi.fn(async () => {}),
     start: vi.fn(async () => {}),
     status: vi.fn(async () => status),
     confirm: vi.fn(async () => {}),
