@@ -6,15 +6,21 @@ import { watchPageErrors } from "./page-errors.mjs";
 import { scrollDownTo, settle, walkRows } from "./timeline.mjs";
 
 // Opens the fixture's thread again at the height that leaves its newest
-// replies overflowing their reader by `overflow` px, in a window that holds it.
+// replies and root overflowing their reader by `overflow` px, in a window that
+// holds it. A root held until the oldest reply loads counts at full height.
 async function reopen(page, overflow) {
   const { top, height } = await page
     .getByRole("region", { name: "Thread messages" })
     .evaluate((el) => {
       const thread = el.closest("aside").getBoundingClientRect();
+      const held = el.querySelector("[data-held-root]");
       return {
         top: thread.top + window.scrollY,
-        height: thread.height - el.clientHeight + el.scrollHeight,
+        height:
+          thread.height -
+          el.clientHeight +
+          el.scrollHeight +
+          (held ? held.scrollHeight - held.clientHeight : 0),
       };
     });
   await page.setViewportSize({
@@ -316,6 +322,16 @@ test("older-page loading adds no row or layout shift while the request is held, 
     await page.evaluate(() => document.fonts.ready);
     const oldest = reply(history, 243);
     await expect(oldest).toBeInViewport();
+    // The fixture's root is taller than the reader, but held it takes one
+    // loading row above the oldest reply.
+    expect(
+      await oldest.evaluate(
+        (el, port) =>
+          el.closest("[data-message-id]").getBoundingClientRect().top -
+          port.getBoundingClientRect().top,
+        await history.elementHandle(),
+      ),
+    ).toBeLessThan(48);
     const layout = async () => ({
       height: await history.evaluate((el) => el.scrollHeight),
       top: await oldest.evaluate((el) => el.getBoundingClientRect().top),
@@ -628,12 +644,32 @@ for (const reading of [false, true, "exact"])
       // Short enough that the opened reply is not also the latest reading.
       if (reading === "exact")
         await page.setViewportSize({ width: 1280, height: 560 });
-      await page.goto(
-        `http://127.0.0.1:${server.httpServer.address().port}/tests/fixtures/messages.html?threadWindow=1&nestedWindow=1&holdOlderPage=1${reading === "exact" ? "&exactChild=1" : ""}`,
-      );
+      const url = `http://127.0.0.1:${server.httpServer.address().port}/tests/fixtures/messages.html?threadWindow=1&nestedWindow=1&holdOlderPage=1${reading === "exact" ? "&exactChild=1" : ""}`;
+      await page.goto(url);
       const history = page.getByRole("region", { name: "Thread messages" });
       const child = history.getByText("Nested window child", { exact: true });
       const newest = history.getByText("First root reply 302", { exact: true });
+      if (reading === true) {
+        // Open again just short enough that the child is the first row shown
+        // at the newest reply, with room to scroll up to it.
+        await expect(history).not.toHaveAttribute("data-positioning");
+        const height = await child.evaluate((el) => {
+          const row = el.closest("[data-message-id]");
+          const scroller = row.closest('[aria-label="Thread messages"]');
+          const range =
+            row.getBoundingClientRect().bottom -
+            scroller.getBoundingClientRect().top +
+            scroller.scrollTop -
+            8;
+          return (
+            scroller.closest("aside").getBoundingClientRect().height -
+            scroller.clientHeight +
+            scroller.scrollHeight -
+            range
+          );
+        });
+        await page.goto(`${url}&threadHeight=${Math.round(height)}`);
+      }
       // Whoever reads the child keeps it where it is; otherwise the newest
       // reply stays put.
       const held = reading ? child : newest;
@@ -647,7 +683,9 @@ for (const reading of [false, true, "exact"])
         )
         .toBe(2);
       await expect(history).not.toHaveAttribute("data-positioning");
-      await expect(held).toBeInViewport({ ratio: 1 });
+      await expect(reading === true ? newest : held).toBeInViewport({
+        ratio: 1,
+      });
       await expect(child).toBeVisible();
       await expect(
         history.getByText("Earlier reply unavailable in loaded history."),
@@ -655,7 +693,7 @@ for (const reading of [false, true, "exact"])
       if (reading === true) {
         // The reader leaves the newest reply for the child.
         await history.evaluate((el) => {
-          el.scrollTop -= 120;
+          el.scrollTop = 0;
         });
       }
       if (reading) {

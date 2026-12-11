@@ -4,6 +4,7 @@ import {
   act,
   cleanup,
   fireEvent,
+  isInaccessible,
   render,
   renderHook,
   screen,
@@ -511,7 +512,8 @@ it("reads the next older page for a first window shorter than the screen, measur
   expect(h.view.loadMore).not.toHaveBeenCalled();
   // A window that becomes shorter than the screen is, even when only its
   // geometry changed in a commit that the resize observer reports after it.
-  h.resize(900);
+  // The held root counts too, and this harness gives it the same geometry.
+  h.resize(700);
   h.rerenderProps();
   h.deliverResize();
   expect(h.view.loadMore).toHaveBeenCalledOnce();
@@ -1654,12 +1656,19 @@ it("a retained panel shown at a reply places a requested read time's line once i
   expect(above(later)).toBeFalsy();
   expect(h.view.retarget).not.toHaveBeenCalled();
 });
-it("keeps older-page loading quiet and retry between root and replies", () => {
+it("holds the root behind a loading row until the oldest reply loads, with older-page retry above the replies", () => {
   const h = messagesHarness();
   h.snapshot.direction = "older";
   h.snapshot.canLoadMore = true;
   h.snapshot.replies = [{ ...row, id: "older-reply", content: "older reply" }];
   const section = h.render();
+  const root = screen.getByText("root").closest("article");
+  const reply = screen.getByText("older reply").closest("article");
+  if (!root || !reply) throw new Error("Missing root or older reply");
+  expect(isInaccessible(root)).toBe(true);
+  expect(reply).toBeVisible();
+  // Older pages wait for the reader: nothing is loading or announced yet.
+  expect(section.querySelector('[aria-busy="true"]')).toBeNull();
   fireEvent.wheel(section, { deltaY: -1 });
   h.scroll(0);
   expect(h.view.loadMore).toHaveBeenCalledOnce();
@@ -1667,12 +1676,9 @@ it("keeps older-page loading quiet and retry between root and replies", () => {
   h.snapshot.status = "loading";
   h.snapshot.readKind = "older";
   h.render();
-  const root = screen.getByText("root").closest("article");
-  const reply = screen.getByText("older reply").closest("article");
-  if (!root || !reply) throw new Error("Missing root or older reply");
-  expect(within(section).queryByText("Loading older replies…")).toBeNull();
-  expect(root).toBeVisible();
+  expect(isInaccessible(root)).toBe(true);
   expect(reply).toBeVisible();
+  expect(section.querySelector('[aria-busy="true"]')).not.toBeNull();
   expect(within(section).queryByText("Loading thread…")).toBeNull();
 
   h.snapshot.status = "error";
@@ -1680,9 +1686,6 @@ it("keeps older-page loading quiet and retry between root and replies", () => {
   h.render();
   const alert = within(section).getByRole("alert");
   expect(alert).toHaveTextContent("offline");
-  expect(
-    root.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
   expect(
     alert.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
@@ -1692,10 +1695,77 @@ it("keeps older-page loading quiet and retry between root and replies", () => {
   expect(h.view.loadMore).toHaveBeenCalledTimes(2);
   expect(h.view.refresh).toHaveBeenCalledOnce();
 
+  // The oldest reply is read: the root shows above it.
   h.snapshot.status = "ready";
   h.snapshot.error = undefined;
+  h.snapshot.readKind = undefined;
+  h.snapshot.canLoadMore = false;
   h.render();
-  expect(within(section).queryByText("Loading older replies…")).toBeNull();
+  const shown = screen.getByText("root").closest("article");
+  if (!shown) throw new Error("Missing root");
+  expect(isInaccessible(shown)).toBe(false);
+  expect(
+    shown.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+});
+it("never shows the root above a thread cut off at its page limit, unless a link targets it", () => {
+  const h = messagesHarness();
+  h.snapshot.direction = "older";
+  h.snapshot.limited = true;
+  h.snapshot.replies = [{ ...row, id: "later-reply", content: "later reply" }];
+  h.render();
+  expect(screen.getByText("later reply")).toBeVisible();
+  const root = screen.getByText("root").closest("article");
+  if (!root) throw new Error("Missing root");
+  expect(isInaccessible(root)).toBe(true);
+  h.snapshot.targetStatus = "ready";
+  h.snapshot.target = row;
+  h.render();
+  const linked = screen.getByText("root").closest("article");
+  if (!linked) throw new Error("Missing root");
+  expect(isInaccessible(linked)).toBe(false);
+});
+it("keeps the root hidden from a link to a reply until the first page shows whether older replies remain", () => {
+  const h = messagesHarness();
+  const linked = {
+    ...row,
+    id: "linked-reply",
+    content: "linked reply",
+    threadRootId: row.id,
+  };
+  Object.assign(h.props as ThreadPanelProps, {
+    messageId: linked.id,
+    revealSelected: true,
+  });
+  const hidden = () => {
+    const root = screen.getByText("root").closest("article");
+    if (!root) throw new Error("Missing root");
+    return isInaccessible(root);
+  };
+  h.snapshot.direction = "older";
+  h.snapshot.status = "loading";
+  h.snapshot.readKind = "refresh";
+  h.snapshot.targetStatus = "loading";
+  h.render();
+  expect(hidden()).toBe(true);
+
+  h.snapshot.targetStatus = "ready";
+  h.snapshot.target = linked;
+  h.snapshot.replies = [linked];
+  h.render();
+  expect(screen.getByText("linked reply")).toBeVisible();
+  expect(hidden()).toBe(true);
+
+  h.snapshot.status = "ready";
+  h.snapshot.readKind = undefined;
+  h.snapshot.canLoadMore = true;
+  h.render();
+  expect(hidden()).toBe(true);
+
+  // A short thread's first page reaches the oldest reply: the root shows.
+  h.snapshot.canLoadMore = false;
+  h.render();
+  expect(hidden()).toBe(false);
 });
 it("keeps retained-range repair quiet and retry after the replies", () => {
   const h = messagesHarness();
