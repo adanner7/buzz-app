@@ -114,7 +114,7 @@ export function ImageReviewStage({
     panTo,
     constrain,
   } = useImageViewport(stage, image, source, selected?.dimensions);
-  const { shown, inspect } = useImageDetail(image, stage, levels, zoom);
+  const { shown, inspect, fail } = useImageDetail(image, stage, levels, zoom);
   const copyFeedbackVisible = copying || copyNotice !== undefined;
   const feedbackVisible = copyFeedbackVisible || downloadFeedbackVisible;
   const idle = useMediaControls(stage, source, feedbackVisible);
@@ -350,7 +350,11 @@ export function ImageReviewStage({
                   : undefined
               }
               onError={
-                current ? () => source && onImageError?.(source) : undefined
+                current
+                  ? () => {
+                      if (!fail() && source) onImageError?.(source);
+                    }
+                  : undefined
               }
               style={{ transform: item.transform }}
             />

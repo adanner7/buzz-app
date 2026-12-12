@@ -1168,6 +1168,23 @@ it("keeps panning the zoomed image while the original loads", async () => {
   expect(image.style.transform).toBe("translate(-200px, 0px) scale(4)");
 });
 
+it("goes back to the variant it showed when the original fails to load", async () => {
+  vi.stubGlobal("devicePixelRatio", 1);
+  const { image, reads, shown } = stubVariants({ medium: [1280, 1024] });
+  fireEvent.load(image);
+  press(image, { x: 500, y: 400 });
+  await waitFor(() => expect(shown()).toBe("original"));
+  fireEvent.error(image);
+  expect(shown()).toBe("medium");
+  expect(screen.getByRole("img")).toBe(image);
+  // Zooming out and back in keeps the medium instead of retrying.
+  press(image, { x: 500, y: 400 });
+  press(image, { x: 500, y: 400 });
+  await act(async () => {});
+  expect(shown()).toBe("medium");
+  expect(reads).toEqual([]);
+});
+
 it("steps up to large when the stage grows after opening", async () => {
   vi.stubGlobal("devicePixelRatio", 1);
   const resized: Array<() => void> = [];

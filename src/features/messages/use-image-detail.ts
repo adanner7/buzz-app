@@ -19,6 +19,10 @@ type Detail = {
   upscaled: boolean;
   /** The file on stage is already the original's pixels. */
   complete: boolean;
+  /** The level to return to if the original fails to load on stage. */
+  fallback?: number;
+  /** The original failed to load, so the stage keeps the file it has. */
+  failed: boolean;
 };
 
 /**
@@ -26,7 +30,7 @@ type Detail = {
  * It opens on medium, which the timeline has already loaded and cached, moves
  * to large when the fitted stage draws medium upscaled, and to the original
  * once zoomed past fit. The stage keeps drawing the last file until the next
- * has loaded, and it never steps back down while the image is open.
+ * has loaded, and it steps back down only when the original fails to load.
  */
 export function useImageDetail(
   image: RefObject<HTMLImageElement | null>,
@@ -44,7 +48,7 @@ export function useImageDetail(
   // download an original too big for the desktop media cache twice.
   const current =
     target === last && opened.shown < last
-      ? { ...opened, shown: last, upscaled: false }
+      ? { ...opened, shown: last, upscaled: false, fallback: opened.shown }
       : opened;
   if (detail !== current) setDetail(current);
   usePreload(target > current.shown ? levels[target] : undefined, () =>
@@ -65,12 +69,19 @@ export function useImageDetail(
         : value,
     );
   }, [image, stage, key, last]);
+  // Called when the file on stage fails to load. Returns whether the stage
+  // went back to the file it showed before the original.
+  const fail = useCallback(() => {
+    if (current.shown !== last || current.fallback === undefined) return false;
+    setDetail({ ...current, shown: current.fallback, failed: true });
+    return true;
+  }, [current, last]);
   useStageChanges(stage, inspect);
-  return { shown: levels[current.shown], inspect };
+  return { shown: levels[current.shown], inspect, fail };
 }
 
 function fresh(key: string): Detail {
-  return { key, shown: 0, upscaled: false, complete: false };
+  return { key, shown: 0, upscaled: false, complete: false, failed: false };
 }
 
 /** Loads `url`, then calls `loaded`. A step that fails to load keeps the file
@@ -97,7 +108,7 @@ function usePreload(url: string | undefined, loaded: () => void) {
 /** The level the stage should draw: the original past fit, large when medium
  * is drawn upscaled, and never below the file already on stage. */
 function targetLevel(detail: Detail, zoom: number, last: number): number {
-  if (detail.complete) return detail.shown;
+  if (detail.complete || detail.failed) return detail.shown;
   const wanted = zoom > 1 ? last : detail.shown + Number(detail.upscaled);
   return Math.min(Math.max(detail.shown, wanted), last);
 }
