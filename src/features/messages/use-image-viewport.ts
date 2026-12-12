@@ -9,6 +9,7 @@ import {
 
 type Point = Readonly<{ x: number; y: number }>;
 type Viewport = { zoom: number; offset: Point };
+type Size = Readonly<{ width: number; height: number }>;
 type Gesture = Event & { scale: number; clientX: number; clientY: number };
 const initial: Viewport = { zoom: 1, offset: { x: 0, y: 0 } };
 export const MIN_ZOOM = 0.5;
@@ -24,14 +25,18 @@ export function useImageViewport(
   image: RefObject<HTMLImageElement | null>,
   source: string | undefined,
   /** The original's size, when the stage may draw a smaller copy of it. */
-  intrinsic?: Readonly<{ width: number; height: number }>,
+  intrinsic?: Size,
 ) {
   const [viewport, setViewport] = useState(initial);
   const [maxZoom, setMaxZoom] = useState(BASE_MAX_ZOOM);
   // Gestures can deliver several events before React renders the next frame.
   const current = useRef(initial);
+  // While a new src loads, the browser keeps drawing the previous file but
+  // reports a zero size, so the size of the file drawn is kept.
+  const drawn = useRef<Size>(undefined);
   useLayoutEffect(() => {
     void source;
+    drawn.current = undefined;
     current.current = initial;
     setViewport(initial);
     setMaxZoom(BASE_MAX_ZOOM);
@@ -54,37 +59,40 @@ export function useImageViewport(
     },
     [stage],
   );
+  const drawnSize = useCallback(() => {
+    const element = image.current;
+    if (element?.naturalWidth && element.naturalHeight)
+      drawn.current = {
+        width: element.naturalWidth,
+        height: element.naturalHeight,
+      };
+    return drawn.current;
+  }, [image]);
   // Display scale of the fitted file on stage; 1 means its own pixels.
   const fitted = useCallback(() => {
     const bounds = stage.current?.getBoundingClientRect();
-    const element = image.current;
-    if (!bounds || !element?.naturalWidth || !element.naturalHeight) return;
-    return Math.min(
-      bounds.width / element.naturalWidth,
-      bounds.height / element.naturalHeight,
-    );
-  }, [stage, image]);
+    const size = drawnSize();
+    if (!bounds || !size) return;
+    return Math.min(bounds.width / size.width, bounds.height / size.height);
+  }, [stage, drawnSize]);
   // As `fitted`, but against the original's pixels while a smaller copy of
   // the same shape is on stage, so zoom limits don't move when it arrives.
   const fitScale = useCallback(() => {
     const fit = fitted();
-    return fit && fit * scaleToOriginal(image.current, intrinsic);
-  }, [fitted, image, intrinsic]);
+    return fit && fit * scaleToOriginal(drawnSize(), intrinsic);
+  }, [fitted, drawnSize, intrinsic]);
   const limits = useCallback(
     (zoom: number) => {
       const bounds = stage.current?.getBoundingClientRect();
-      const element = image.current;
+      const size = drawnSize();
       const fit = fitted();
-      if (!element || !bounds || !fit) return { x: 0, y: 0 };
+      if (!size || !bounds || !fit) return { x: 0, y: 0 };
       return {
-        x: Math.max(0, (element.naturalWidth * fit * zoom - bounds.width) / 2),
-        y: Math.max(
-          0,
-          (element.naturalHeight * fit * zoom - bounds.height) / 2,
-        ),
+        x: Math.max(0, (size.width * fit * zoom - bounds.width) / 2),
+        y: Math.max(0, (size.height * fit * zoom - bounds.height) / 2),
       };
     },
-    [stage, image, fitted],
+    [stage, drawnSize, fitted],
   );
   const update = useCallback(
     (zoom: number, offset: Point) => {
@@ -211,16 +219,15 @@ export function useImageViewport(
   return { ...viewport, maxZoom, zoomTo, toggleZoomAt, panTo, constrain };
 }
 
-/** How many of the original's pixels each pixel of `element`'s file covers,
+/** How many of the original's pixels each pixel of the drawn file covers,
  * when the original has the same shape. */
 function scaleToOriginal(
-  element: HTMLImageElement | null,
-  original: Readonly<{ width: number; height: number }> | undefined,
+  drawn: Size | undefined,
+  original: Size | undefined,
 ): number {
-  if (!element || !original) return 1;
-  const { naturalWidth: width, naturalHeight: height } = element;
-  // A zero size makes either shape infinite or NaN, which never matches.
+  if (!drawn || !original) return 1;
   const sameShape =
-    Math.abs(original.width / original.height - width / height) < 0.01;
-  return sameShape ? width / original.width : 1;
+    Math.abs(original.width / original.height - drawn.width / drawn.height) <
+    0.01;
+  return sameShape ? drawn.width / original.width : 1;
 }

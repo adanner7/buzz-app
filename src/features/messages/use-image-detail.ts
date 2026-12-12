@@ -5,6 +5,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { useStageChanges } from "./use-stage-changes";
 
 /** Long edges of the relay's medium and large variants. A relay never
  * upscales: a variant whose file is smaller is the original's own bytes. */
@@ -24,8 +25,8 @@ type Detail = {
  * Which file the gallery stage draws, from `levels` (medium, large, original).
  * It opens on medium, which the timeline has already loaded and cached, moves
  * to large when the fitted stage draws medium upscaled, and to the original
- * once zoomed past fit. Each file loads before it replaces the last, so the
- * stage never blanks, and it never steps back down while the image is open.
+ * once zoomed past fit. The stage keeps drawing the last file until the next
+ * has loaded, and it never steps back down while the image is open.
  */
 export function useImageDetail(
   image: RefObject<HTMLImageElement | null>,
@@ -36,9 +37,16 @@ export function useImageDetail(
   const key = levels.join("\n");
   const last = levels.length - 1;
   const [detail, setDetail] = useState(() => fresh(key));
-  const current = detail.key === key ? detail : fresh(key);
+  const opened = detail.key === key ? detail : fresh(key);
+  const target = targetLevel(opened, zoom, last);
+  // The original goes straight onto the stage: browsers keep drawing the
+  // current file until a new src has loaded, and a separate preload would
+  // download an original too big for the desktop media cache twice.
+  const current =
+    target === last && opened.shown < last
+      ? { ...opened, shown: last, upscaled: false }
+      : opened;
   if (detail !== current) setDetail(current);
-  const target = targetLevel(current, zoom, last);
   usePreload(target > current.shown ? levels[target] : undefined, () =>
     setDetail((value) =>
       value.key === key && value.shown < target
@@ -57,6 +65,7 @@ export function useImageDetail(
         : value,
     );
   }, [image, stage, key, last]);
+  useStageChanges(stage, inspect);
   return { shown: levels[current.shown], inspect };
 }
 

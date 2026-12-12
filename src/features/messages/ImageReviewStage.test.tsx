@@ -556,7 +556,11 @@ it("keeps the last decoded image during rapid gallery changes and cancels pendin
 it("changes gallery photos immediately when reduced motion is requested", () => {
   vi.stubGlobal(
     "matchMedia",
-    vi.fn(() => ({ matches: true })),
+    vi.fn(() => ({
+      matches: true,
+      addEventListener() {},
+      removeEventListener() {},
+    })),
   );
   const animate = vi.fn();
   Object.defineProperty(HTMLElement.prototype, "animate", {
@@ -1129,7 +1133,7 @@ function stubVariants(sizes: Record<string, [number, number]>) {
     new DOMRect(0, 0, 1000, 800),
   );
   const shown = () => new URL(image.src).searchParams.get("size");
-  return { image, reads, shown };
+  return { image, stage, reads, shown };
 }
 
 it("opens on the medium image, steps to large when it is drawn upscaled, and to the original past fit", async () => {
@@ -1147,10 +1151,76 @@ it("opens on the medium image, steps to large when it is drawn upscaled, and to 
   press(image, { x: 500, y: 400 });
   expect(percent()).toBe("400%");
   await waitFor(() => expect(shown()).toBe("original"));
+  // The original loads only on stage, so it is never read twice.
   expect(reads.map((url) => new URL(url).searchParams.get("size"))).toEqual([
     "large",
-    "original",
   ]);
+});
+
+it("keeps panning the zoomed image while the original loads", async () => {
+  vi.stubGlobal("devicePixelRatio", 1);
+  // No size for the original: it is still loading, with the medium drawn.
+  const { image, shown } = stubVariants({ medium: [1280, 1024] });
+  fireEvent.load(image);
+  press(image, { x: 500, y: 400 });
+  await waitFor(() => expect(shown()).toBe("original"));
+  press(image, { x: 500, y: 400 }, { x: 300, y: 400 });
+  expect(image.style.transform).toBe("translate(-200px, 0px) scale(4)");
+});
+
+it("steps up to large when the stage grows after opening", async () => {
+  vi.stubGlobal("devicePixelRatio", 1);
+  const resized: Array<() => void> = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resized.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const { image, stage, shown } = stubVariants({
+    medium: [1280, 1024],
+    large: [2560, 2048],
+  });
+  fireEvent.load(image);
+  await act(async () => {});
+  expect(shown()).toBe("medium");
+  vi.mocked(stage.getBoundingClientRect).mockReturnValue(
+    new DOMRect(0, 0, 2000, 1600),
+  );
+  act(() => {
+    for (const callback of resized) callback();
+  });
+  await waitFor(() => expect(shown()).toBe("large"));
+});
+
+it("steps up to large when the display gets denser after opening", async () => {
+  vi.stubGlobal("devicePixelRatio", 1);
+  const changes: Array<() => void> = [];
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({
+      matches: false,
+      addEventListener: (_: string, listener: () => void) =>
+        changes.push(listener),
+      removeEventListener() {},
+    })),
+  );
+  const { image, shown } = stubVariants({
+    medium: [1280, 1024],
+    large: [2560, 2048],
+  });
+  fireEvent.load(image);
+  await act(async () => {});
+  expect(shown()).toBe("medium");
+  vi.stubGlobal("devicePixelRatio", 2);
+  act(() => {
+    for (const listener of [...changes]) listener();
+  });
+  await waitFor(() => expect(shown()).toBe("large"));
 });
 
 it("keeps a medium image that fits the stage, and one smaller than the variant even when zoomed", async () => {
