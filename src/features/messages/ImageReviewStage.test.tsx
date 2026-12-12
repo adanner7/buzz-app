@@ -1109,31 +1109,38 @@ function stubVariants(sizes: Record<string, [number, number]>) {
   ).mockImplementation(function (this: HTMLImageElement) {
     return size(this)[1];
   });
-  render(
+  const [first, next] = [
+    "https://relay.test/photo.png",
+    "https://relay.test/next.png",
+  ] as const;
+  const gallery = (selectedUrl: string) => (
     <ImageReviewStage
-      attachments={[
-        {
-          url: "https://relay.test/photo.png",
-          kind: "image",
-          dimensions: { width: 4000, height: 3200 },
-        },
-      ]}
-      selectedUrl="https://relay.test/photo.png"
+      attachments={[first, next].map((url) => ({
+        url,
+        kind: "image",
+        dimensions: { width: 4000, height: 3200 },
+      }))}
+      selectedUrl={selectedUrl}
       media={(url, size) =>
         `https://app.test/media?url=${encodeURIComponent(url)}&size=${size ?? "original"}`
       }
       select={() => {}}
       onOpenLink={() => false}
-    />,
+    />
   );
+  const { rerender } = render(gallery(first));
+  const showNext = () => rerender(gallery(next));
   const image = screen.getByRole("img") as HTMLImageElement;
   const stage = image.parentElement;
   if (!stage) throw new Error("Missing stage");
   vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 0, 1000, 800),
   );
-  const shown = () => new URL(image.src).searchParams.get("size");
-  return { image, stage, reads, shown };
+  const shown = () =>
+    new URL((screen.getByRole("img") as HTMLImageElement).src).searchParams.get(
+      "size",
+    );
+  return { image, stage, reads, shown, showNext };
 }
 
 it("opens on the medium image, steps to large when it is drawn upscaled, and to the original past fit", async () => {
@@ -1183,6 +1190,19 @@ it("goes back to the variant it showed when the original fails to load", async (
   await act(async () => {});
   expect(shown()).toBe("medium");
   expect(reads).toEqual([]);
+});
+
+it("opens the next image on its medium after browsing away while zoomed", async () => {
+  vi.stubGlobal("devicePixelRatio", 1);
+  const { image, shown, showNext } = stubVariants({ medium: [1280, 1024] });
+  fireEvent.load(image);
+  press(image, { x: 500, y: 400 });
+  await waitFor(() => expect(shown()).toBe("original"));
+  showNext();
+  await act(async () => {});
+  expect(screen.getByRole("img")).not.toBe(image);
+  expect(percent()).toBe("100%");
+  expect(shown()).toBe("medium");
 });
 
 it("steps up to large when the stage grows after opening", async () => {

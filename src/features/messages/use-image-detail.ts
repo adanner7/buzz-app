@@ -23,6 +23,9 @@ type Detail = {
   fallback?: number;
   /** The original failed to load, so the stage keeps the file it has. */
   failed: boolean;
+  /** The zoom still belongs to the previous image: the viewport resets it
+   * to fit only after the render that changes the image. */
+  inherited: boolean;
 };
 
 /**
@@ -40,8 +43,8 @@ export function useImageDetail(
 ) {
   const key = levels.join("\n");
   const last = levels.length - 1;
-  const [detail, setDetail] = useState(() => fresh(key));
-  const opened = detail.key === key ? detail : fresh(key);
+  const [detail, setDetail] = useState(() => fresh(key, zoom));
+  const opened = forImage(detail, key, zoom);
   const target = targetLevel(opened, zoom, last);
   // The original goes straight onto the stage: browsers keep drawing the
   // current file until a new src has loaded, and a separate preload would
@@ -80,8 +83,24 @@ export function useImageDetail(
   return { shown: levels[current.shown], inspect, fail };
 }
 
-function fresh(key: string): Detail {
-  return { key, shown: 0, upscaled: false, complete: false, failed: false };
+function fresh(key: string, zoom: number): Detail {
+  return {
+    key,
+    shown: 0,
+    upscaled: false,
+    complete: false,
+    failed: false,
+    inherited: zoom > 1,
+  };
+}
+
+/** `detail` for the image `key`: fresh when the image changed, and no longer
+ * inheriting the previous image's zoom once the viewport has reset. */
+function forImage(detail: Detail, key: string, zoom: number): Detail {
+  if (detail.key !== key) return fresh(key, zoom);
+  return detail.inherited && zoom <= 1
+    ? { ...detail, inherited: false }
+    : detail;
 }
 
 /** Loads `url`, then calls `loaded`. A step that fails to load keeps the file
@@ -109,7 +128,8 @@ function usePreload(url: string | undefined, loaded: () => void) {
  * is drawn upscaled, and never below the file already on stage. */
 function targetLevel(detail: Detail, zoom: number, last: number): number {
   if (detail.complete || detail.failed) return detail.shown;
-  const wanted = zoom > 1 ? last : detail.shown + Number(detail.upscaled);
+  const zoomed = zoom > 1 && !detail.inherited;
+  const wanted = zoomed ? last : detail.shown + Number(detail.upscaled);
   return Math.min(Math.max(detail.shown, wanted), last);
 }
 
