@@ -140,3 +140,34 @@ it("propagates unloaded image failures", async () => {
   const item = firstClipboardItem(write);
   await expect(pngPromise(item)).rejects.toThrow("Image is not loaded");
 });
+
+it("copies the full image when the element shows a smaller copy of it", async () => {
+  stubClipboardItem();
+  const { drawImage } = stubCanvas((callback) =>
+    callback(new Blob(["png"], { type: "image/png" })),
+  );
+  stubClipboard();
+  const reads: string[] = [];
+  class FullImage {
+    complete = true;
+    naturalWidth = 40;
+    naturalHeight = 30;
+    set src(url: string) {
+      reads.push(url);
+    }
+    decode() {
+      return Promise.resolve();
+    }
+  }
+  vi.stubGlobal("Image", FullImage);
+  const shown = loadedImage();
+  shown.src = "https://app.test/media?size=medium";
+
+  await copyImageToClipboard(shown, "https://app.test/media?size=original");
+  expect(reads).toEqual(["https://app.test/media?size=original"]);
+  expect(drawImage).toHaveBeenCalledWith(expect.any(FullImage), 0, 0, 40, 30);
+
+  await copyImageToClipboard(shown, shown.src);
+  expect(reads).toHaveLength(1);
+  expect(drawImage).toHaveBeenLastCalledWith(shown, 0, 0, 12, 8);
+});

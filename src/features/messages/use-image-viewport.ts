@@ -23,6 +23,8 @@ export function useImageViewport(
   stage: RefObject<HTMLDivElement | null>,
   image: RefObject<HTMLImageElement | null>,
   source: string | undefined,
+  /** The original's size, when the stage may draw a smaller copy of it. */
+  intrinsic?: Readonly<{ width: number; height: number }>,
 ) {
   const [viewport, setViewport] = useState(initial);
   const [maxZoom, setMaxZoom] = useState(BASE_MAX_ZOOM);
@@ -52,8 +54,8 @@ export function useImageViewport(
     },
     [stage],
   );
-  // Display scale of the fitted image; 1 means intrinsic pixels.
-  const fitScale = useCallback(() => {
+  // Display scale of the fitted file on stage; 1 means its own pixels.
+  const fitted = useCallback(() => {
     const bounds = stage.current?.getBoundingClientRect();
     const element = image.current;
     if (!bounds || !element?.naturalWidth || !element.naturalHeight) return;
@@ -62,11 +64,17 @@ export function useImageViewport(
       bounds.height / element.naturalHeight,
     );
   }, [stage, image]);
+  // As `fitted`, but against the original's pixels while a smaller copy of
+  // the same shape is on stage, so zoom limits don't move when it arrives.
+  const fitScale = useCallback(() => {
+    const fit = fitted();
+    return fit && fit * scaleToOriginal(image.current, intrinsic);
+  }, [fitted, image, intrinsic]);
   const limits = useCallback(
     (zoom: number) => {
       const bounds = stage.current?.getBoundingClientRect();
       const element = image.current;
-      const fit = fitScale();
+      const fit = fitted();
       if (!element || !bounds || !fit) return { x: 0, y: 0 };
       return {
         x: Math.max(0, (element.naturalWidth * fit * zoom - bounds.width) / 2),
@@ -76,7 +84,7 @@ export function useImageViewport(
         ),
       };
     },
-    [stage, image, fitScale],
+    [stage, image, fitted],
   );
   const update = useCallback(
     (zoom: number, offset: Point) => {
@@ -201,4 +209,18 @@ export function useImageViewport(
     };
   }, [stage, source, stagePoint, zoomTo, panTo, constrain]);
   return { ...viewport, maxZoom, zoomTo, toggleZoomAt, panTo, constrain };
+}
+
+/** How many of the original's pixels each pixel of `element`'s file covers,
+ * when the original has the same shape. */
+function scaleToOriginal(
+  element: HTMLImageElement | null,
+  original: Readonly<{ width: number; height: number }> | undefined,
+): number {
+  if (!element || !original) return 1;
+  const { naturalWidth: width, naturalHeight: height } = element;
+  // A zero size makes either shape infinite or NaN, which never matches.
+  const sameShape =
+    Math.abs(original.width / original.height - width / height) < 0.01;
+  return sameShape ? width / original.width : 1;
 }

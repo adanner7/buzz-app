@@ -277,3 +277,19 @@ it("requests no thumbnail for a re-adopted original", async () => {
   expect(next.container.querySelectorAll("img")).toHaveLength(1);
   expect(thumbnailOf(next)).toBeNull();
 });
+
+it("draws the timeline copy while its link keeps the full image", () => {
+  const view = render(
+    <AttachmentImage
+      session={session()}
+      attachment={{ url: source, kind: "image" }}
+      source={source}
+      preview="https://image.test/one.medium.webp"
+    />,
+  );
+  expect(view.container.querySelector("img")).toHaveAttribute(
+    "src",
+    "https://image.test/one.medium.webp",
+  );
+  expect(view.container.querySelector("a")).toHaveAttribute("href", source);
+});

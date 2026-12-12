@@ -28,6 +28,7 @@ export function AttachmentImage({
   attachment,
   session,
   source,
+  preview,
   thumbnail,
   cached = false,
   compact = false,
@@ -42,6 +43,8 @@ export function AttachmentImage({
   attachment: Attachment;
   session?: RelaySession | undefined;
   source: string | undefined;
+  /** The copy sized for the timeline; menus, links and viewers keep `source`. */
+  preview?: string | undefined;
   thumbnail?: string | undefined;
   cached?: boolean;
   /** Square thumbnail geometry for a condensed image group. */
@@ -174,9 +177,9 @@ export function AttachmentImage({
           <span className={styles.attachmentImagePixels}>
             {source && (
               <ImagePixels
-                key={JSON.stringify([source, attachment.blurhash])}
+                key={JSON.stringify([preview ?? source, attachment.blurhash])}
                 session={session}
-                source={source}
+                source={preview ?? source}
                 thumbnail={thumbnail}
                 blurhash={attachment.blurhash}
                 onDecoded={onDecoded}

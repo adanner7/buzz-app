@@ -1,0 +1,112 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+
+/** Long edges of the relay's medium and large variants. A relay never
+ * upscales: a variant whose file is smaller is the original's own bytes. */
+const VARIANT_EDGES = [1280, 2560];
+
+type Detail = {
+  key: string;
+  /** Index into the levels of the file on stage. */
+  shown: number;
+  /** The file on stage is drawn upscaled at fit. */
+  upscaled: boolean;
+  /** The file on stage is already the original's pixels. */
+  complete: boolean;
+};
+
+/**
+ * Which file the gallery stage draws, from `levels` (medium, large, original).
+ * It opens on medium, which the timeline has already loaded and cached, moves
+ * to large when the fitted stage draws medium upscaled, and to the original
+ * once zoomed past fit. Each file loads before it replaces the last, so the
+ * stage never blanks, and it never steps back down while the image is open.
+ */
+export function useImageDetail(
+  image: RefObject<HTMLImageElement | null>,
+  stage: RefObject<HTMLDivElement | null>,
+  levels: readonly string[],
+  zoom: number,
+) {
+  const key = levels.join("\n");
+  const last = levels.length - 1;
+  const [detail, setDetail] = useState(() => fresh(key));
+  const current = detail.key === key ? detail : fresh(key);
+  if (detail !== current) setDetail(current);
+  const target = targetLevel(current, zoom, last);
+  usePreload(target > current.shown ? levels[target] : undefined, () =>
+    setDetail((value) =>
+      value.key === key && value.shown < target
+        ? { ...value, shown: target, upscaled: false }
+        : value,
+    ),
+  );
+  // Called when the file on stage loads: measures it against the stage.
+  const inspect = useCallback(() => {
+    const element = image.current;
+    const bounds = stage.current?.getBoundingClientRect();
+    if (!element || !bounds) return;
+    setDetail((value) =>
+      value.key === key && value.shown < last
+        ? measured(value, element, bounds)
+        : value,
+    );
+  }, [image, stage, key, last]);
+  return { shown: levels[current.shown], inspect };
+}
+
+function fresh(key: string): Detail {
+  return { key, shown: 0, upscaled: false, complete: false };
+}
+
+/** Loads `url`, then calls `loaded`. A step that fails to load keeps the file
+ * already on stage. */
+function usePreload(url: string | undefined, loaded: () => void) {
+  const callback = useRef(loaded);
+  callback.current = loaded;
+  useEffect(() => {
+    if (!url || typeof Image === "undefined") return;
+    let active = true;
+    const loading = new Image();
+    loading.decoding = "async";
+    loading.src = url;
+    loading.decode().then(
+      () => active && callback.current(),
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [url]);
+}
+
+/** The level the stage should draw: the original past fit, large when medium
+ * is drawn upscaled, and never below the file already on stage. */
+function targetLevel(detail: Detail, zoom: number, last: number): number {
+  if (detail.complete) return detail.shown;
+  const wanted = zoom > 1 ? last : detail.shown + Number(detail.upscaled);
+  return Math.min(Math.max(detail.shown, wanted), last);
+}
+
+/** `detail` with the file on stage measured against `bounds`. */
+function measured(
+  detail: Detail,
+  element: HTMLImageElement,
+  bounds: DOMRect,
+): Detail {
+  const { naturalWidth: width, naturalHeight: height } = element;
+  if (!width || !height) return detail;
+  const fit = Math.min(bounds.width / width, bounds.height / height);
+  const complete = Math.max(width, height) < (VARIANT_EDGES[detail.shown] ?? 0);
+  // At fit only medium steps up; large covers a fitted stage.
+  const upscaled =
+    detail.shown === 0 && fit * (window.devicePixelRatio || 1) > 1;
+  return detail.complete === complete && detail.upscaled === upscaled
+    ? detail
+    : { ...detail, complete, upscaled };
+}

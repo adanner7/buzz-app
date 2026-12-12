@@ -27,8 +27,24 @@ function encodeImageAsPng(image: HTMLImageElement): Promise<Blob> {
   });
 }
 
-export function copyImageToClipboard(image: HTMLImageElement): Promise<void> {
-  const png = encodeImageAsPng(image);
+/** `image`, or the full `source` when `image` shows a smaller copy of it. */
+async function fullImage(
+  image: HTMLImageElement,
+  source: string | undefined,
+): Promise<HTMLImageElement> {
+  if (!source || new URL(source, document.baseURI).href === image.src)
+    return image;
+  const full = new Image();
+  full.src = source;
+  await full.decode();
+  return full;
+}
+
+export function copyImageToClipboard(
+  image: HTMLImageElement,
+  source?: string,
+): Promise<void> {
+  const png = fullImage(image, source).then(encodeImageAsPng);
   const item = new ClipboardItem({ "image/png": png });
   // WebKit requires clipboard.write to happen inside the user gesture; awaiting
   // canvas encoding first breaks that gesture even though Chromium/jsdom pass.

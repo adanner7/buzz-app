@@ -1073,3 +1073,93 @@ it("hides Copy when the host does not provide image clipboard access", () => {
     screen.queryByRole("button", { name: "Copy image" }),
   ).not.toBeInTheDocument();
 });
+
+function stubVariants(sizes: Record<string, [number, number]>) {
+  const reads: string[] = [];
+  vi.stubGlobal(
+    "Image",
+    class {
+      decoding = "";
+      referrerPolicy = "";
+      set src(url: string) {
+        reads.push(url);
+      }
+      decode() {
+        return Promise.resolve();
+      }
+    },
+  );
+  const size = (image: HTMLImageElement) =>
+    sizes[new URL(image.src).searchParams.get("size") ?? ""] ?? [0, 0];
+  vi.spyOn(
+    HTMLImageElement.prototype,
+    "naturalWidth",
+    "get",
+  ).mockImplementation(function (this: HTMLImageElement) {
+    return size(this)[0];
+  });
+  vi.spyOn(
+    HTMLImageElement.prototype,
+    "naturalHeight",
+    "get",
+  ).mockImplementation(function (this: HTMLImageElement) {
+    return size(this)[1];
+  });
+  render(
+    <ImageReviewStage
+      attachments={[
+        {
+          url: "https://relay.test/photo.png",
+          kind: "image",
+          dimensions: { width: 4000, height: 3200 },
+        },
+      ]}
+      selectedUrl="https://relay.test/photo.png"
+      media={(url, size) =>
+        `https://app.test/media?url=${encodeURIComponent(url)}&size=${size ?? "original"}`
+      }
+      select={() => {}}
+      onOpenLink={() => false}
+    />,
+  );
+  const image = screen.getByRole("img") as HTMLImageElement;
+  const stage = image.parentElement;
+  if (!stage) throw new Error("Missing stage");
+  vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 1000, 800),
+  );
+  const shown = () => new URL(image.src).searchParams.get("size");
+  return { image, reads, shown };
+}
+
+it("opens on the medium image, steps to large when it is drawn upscaled, and to the original past fit", async () => {
+  vi.stubGlobal("devicePixelRatio", 2);
+  const { image, reads, shown } = stubVariants({
+    medium: [1280, 1024],
+    large: [2560, 2048],
+    original: [4000, 3200],
+  });
+  expect(shown()).toBe("medium");
+  fireEvent.load(image);
+  await waitFor(() => expect(shown()).toBe("large"));
+  fireEvent.load(image);
+  // Click zoom reaches the original's actual pixels: fit is 1/4 of 4000.
+  press(image, { x: 500, y: 400 });
+  expect(percent()).toBe("400%");
+  await waitFor(() => expect(shown()).toBe("original"));
+  expect(reads.map((url) => new URL(url).searchParams.get("size"))).toEqual([
+    "large",
+    "original",
+  ]);
+});
+
+it("keeps a medium image that fits the stage, and one smaller than the variant even when zoomed", async () => {
+  vi.stubGlobal("devicePixelRatio", 1);
+  const { image, reads, shown } = stubVariants({ medium: [800, 640] });
+  fireEvent.load(image);
+  press(image, { x: 500, y: 400 });
+  expect(percent()).not.toBe("100%");
+  await act(async () => {});
+  expect(shown()).toBe("medium");
+  expect(reads).toEqual([]);
+});
