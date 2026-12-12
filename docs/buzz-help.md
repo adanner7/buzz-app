@@ -336,6 +336,10 @@ if that desktop app is up and running.
   emoji when you press Space or Enter. ⌘Z brings back what you typed.
   Emoticons in code and links stay as typed. Turn this off in
   **Settings → Appearance → Convert emoticons to emoji**.
+  A plugin may preselect recipients while the message box is untouched, using
+  a selected contact or the agents you tagged in your latest message. It may
+  also leave recipients empty. Typing, clearing or choosing recipients keeps
+  your choice; an agent-only chat still needs an agent before it can send.
 - **Schedule send.** Where the community supports it, the clock button beside
   the formatting button posts the message later, even if your devices are off
   then. It suggests in an hour, this time tomorrow or this time next week, or
