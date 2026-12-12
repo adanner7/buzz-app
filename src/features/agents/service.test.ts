@@ -14,7 +14,6 @@ import { bundledOwner } from "../../plugins/provenance";
 import type { ModelRouteRequest } from "./model-routes";
 import { UnattestedProfile } from "../relay/identity-archives";
 import { ReadError } from "../relay/errors";
-import { ApiPaused } from "../relay/http-admission";
 import { createSidebarPreferencesStore } from "../relay/sidebar-preferences-store";
 import type {
   SidebarAssignmentIntent,
@@ -32632,7 +32631,7 @@ it("waits out a relay pause between two listing writes in a group", async () => 
     const { service } = await setup();
     records.publish
       .mockImplementationOnce(async () => {})
-      .mockRejectedValueOnce(new ApiPaused(1200));
+      .mockRejectedValueOnce(new Error("Relay requests paused; retry in 2s"));
     await service.addRemoteAgents(
       pubkeys.map((pubkey, at) => ({
         pubkey,
@@ -32642,7 +32641,7 @@ it("waits out a relay pause between two listing writes in a group", async () => 
     );
     expect(bound).toEqual(new Set(pubkeys));
     expect(records.publish).toHaveBeenCalledTimes(3);
-    expect(timer).toHaveBeenCalledWith(expect.any(Function), 1200);
+    expect(timer).toHaveBeenCalledWith(expect.any(Function), 2000);
   } finally {
     coordinators.make = undefined;
     timer.mockRestore();
