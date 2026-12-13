@@ -349,8 +349,10 @@ function ImagePixels({
         loading="lazy"
         style={{ visibility: ready ? "visible" : "hidden" }}
       />
-      {/* After the original, so preview queries still find the original first. */}
-      {thumbnail && !ready && (
+      {/* After the original, so preview queries still find the original first.
+          A blurhash already covers the wait, so the thumbnail would only add
+          a request. */}
+      {thumbnail && !hash && !ready && (
         <img
           src={thumbnail}
           alt=""

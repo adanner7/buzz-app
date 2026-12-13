@@ -240,24 +240,20 @@ it("shows the thumbnail once it loads and drops it when the original decodes", a
   expect(original).toHaveStyle({ visibility: "visible" });
 });
 
-it("falls back to the blurhash placeholder when the thumbnail fails", () => {
+it.each([
+  ["LEHV6nWB2yk8pyo0adR*.7kCMdnj", false],
+  ["not a blurhash", true],
+])("requests a thumbnail beside blurhash %j: %s", (blurhash, requested) => {
   const view = render(
     <AttachmentImage
       session={session()}
-      attachment={{
-        url: relaySource,
-        kind: "image",
-        blurhash: "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
-      }}
+      attachment={{ url: relaySource, kind: "image", blurhash }}
       source={relaySource}
       thumbnail={relayThumbnail}
     />,
   );
-  expect(view.container.querySelector("canvas")).not.toBeNull();
-  fireEvent.error(thumbnailOf(view) as HTMLImageElement);
-  expect(thumbnailOf(view)).toHaveStyle({ visibility: "hidden" });
-  expect(view.container.querySelector("canvas")).not.toBeNull();
-  expect(view.queryByRole("status")).toBeNull();
+  expect(view.container.querySelector("canvas") === null).toBe(requested);
+  expect(thumbnailOf(view) !== null).toBe(requested);
 });
 
 it("requests no thumbnail for third-party images", () => {
