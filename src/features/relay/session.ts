@@ -1327,7 +1327,12 @@ export function createRelaySession(
                   ]);
                   combined.throwIfAborted();
                   if (closed) throw new UploadError("denied");
-                  const result = await uploadAttachment(file, combined);
+                  const result = await uploadAttachment(
+                    file,
+                    combined,
+                    undefined,
+                    "emoji",
+                  );
                   combined.throwIfAborted();
                   if (closed) throw new UploadError("denied");
                   return result;
@@ -3474,7 +3479,12 @@ export function createRelaySession(
               combined.throwIfAborted();
               if (!channelId || closed || !channels.canWrite(channelId))
                 throw new UploadError("denied");
-              const result = await uploadAttachment(file, combined, progress);
+              const result = await uploadAttachment(
+                file,
+                combined,
+                progress,
+                "attachment",
+              );
               combined.throwIfAborted();
               if (!channels.canWrite(channelId))
                 throw new UploadError("denied");
@@ -3500,6 +3510,7 @@ export function createRelaySession(
                       file,
                       combined,
                       progress,
+                      "attachment",
                     );
                     combined.throwIfAborted();
                     if (closed) throw new UploadError("denied");
@@ -3524,7 +3535,12 @@ export function createRelaySession(
               const combined = AbortSignal.any([signal, lifetime.signal]);
               combined.throwIfAborted();
               if (closed) throw new UploadError("denied");
-              const result = await uploadAttachment(file, combined);
+              const result = await uploadAttachment(
+                file,
+                combined,
+                undefined,
+                "attachment",
+              );
               combined.throwIfAborted();
               if (closed) throw new UploadError("denied");
               return result;

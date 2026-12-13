@@ -44,10 +44,14 @@ export function isUploadedAttachment(a: unknown): a is UploadedAttachment {
 }
 /** Bytes of the transferred file handed to the connection so far. */
 export type UploadProgress = (sent: number, total: number) => void;
+/** How an uploaded image will be shown. The relay builds the variant that use
+ * reads; without it, the relay guesses. */
+export type UploadUsage = "emoji" | "attachment" | "avatar";
 export type AttachmentUpload = (
   file: File,
   signal: AbortSignal,
   progress?: UploadProgress,
+  usage?: UploadUsage,
 ) => Promise<UploadedAttachment>;
 export const UPLOAD_FAILURES = {
   unavailable: "Uploads are unavailable on this connection.",
@@ -237,11 +241,14 @@ export function brokerUpload(
   send: typeof fetch = fetch,
 ): AttachmentUpload {
   return hostUpload(
-    (file, signal) =>
+    (file, signal, _progress, usage) =>
       send(`${endpoint}/upload`, {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": file.type || "application/octet-stream" },
+        headers: {
+          "Content-Type": file.type || "application/octet-stream",
+          ...(usage ? { "X-Buzz-Upload-Usage": usage } : {}),
+        },
         body: file,
         signal,
       }),
@@ -257,11 +264,12 @@ export function hostUpload(
     file: File,
     signal: AbortSignal,
     progress?: UploadProgress,
+    usage?: UploadUsage,
   ) => Promise<Response>,
   origin: string,
   prepare?: (file: File, signal: AbortSignal) => Promise<File>,
 ): AttachmentUpload {
-  return async (file, signal, progress) => {
+  return async (file, signal, progress, usage) => {
     signal.throwIfAborted();
     if (!file.size || file.size > UPLOAD_MAX_BYTES)
       throw new UploadError("size");
@@ -271,7 +279,7 @@ export function hostUpload(
       signal,
       AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
     ]);
-    const response = await send(file, bounded, progress);
+    const response = await send(file, bounded, progress, usage);
     bounded.throwIfAborted();
     const body = await readUploadResponse(response);
     bounded.throwIfAborted();

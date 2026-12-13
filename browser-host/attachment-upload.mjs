@@ -12,6 +12,9 @@ import {
 } from "../src/features/relay/attachment-limits.ts";
 import { videoDemuxer } from "../src/features/relay/video-preparation.ts";
 export { UPLOAD_MAX_BYTES, UPLOAD_TIMEOUT_MS };
+/** Tells the relay which variant to build at upload (block/buzz
+ * docs/media-handling.md, "Upload usage"). */
+const UPLOAD_USAGES = ["emoji", "attachment", "avatar"];
 export class UploadError extends Error {
   constructor(code, status = 400) {
     super(`Attachment upload: ${code}`);
@@ -26,6 +29,9 @@ export async function uploadAttachment(req, relay, key, fetchUpstream, signal) {
   const type = req.headers["content-type"] || "application/octet-stream";
   if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(type))
     throw new UploadError("rejected");
+  const usage = UPLOAD_USAGES.find(
+    (value) => value === req.headers["x-buzz-upload-usage"],
+  );
   if (Number(req.headers["content-length"]) > UPLOAD_MAX_BYTES)
     throw new UploadError("size", 413);
   const bounded = AbortSignal.any([
@@ -60,6 +66,7 @@ export async function uploadAttachment(req, relay, key, fetchUpstream, signal) {
             "expiration",
             String(now + Math.ceil(UPLOAD_TIMEOUT_MS / 1000) + 60),
           ],
+          ...(usage ? [["usage", usage]] : []),
         ],
       },
       key,

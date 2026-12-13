@@ -95,6 +95,7 @@ test("binary upload signs exact bytes for the captured community; existing proxy
       expect(auth.kind).toBe(24242);
       expect(auth.tags).toContainEqual(["t", "upload"]);
       expect(auth.tags).toContainEqual(["x", descriptor(bytes).sha256]);
+      expect(auth.tags).toContainEqual(["usage", "attachment"]);
       expect(init.headers["X-SHA-256"]).toBe(descriptor(bytes).sha256);
       expect(auth.tags).toContainEqual([
         "expiration",
@@ -118,7 +119,11 @@ test("binary upload signs exact bytes for the captured community; existing proxy
     const uploaded = await fetch(`${endpoint}/upload`, {
       method: "POST",
       body: bytes,
-      headers: { Origin: h.base, "Content-Type": "application/octet-stream" },
+      headers: {
+        Origin: h.base,
+        "Content-Type": "application/octet-stream",
+        "X-Buzz-Upload-Usage": "attachment",
+      },
     });
     expect(uploaded.status).toBe(200);
     const result = await uploaded.json();

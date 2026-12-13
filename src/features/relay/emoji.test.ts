@@ -1124,7 +1124,12 @@ it("requires 30030 writing for removal and an uploader for additions", async () 
   await expect(
     h.emoji.upload?.(file, new AbortController().signal),
   ).resolves.toMatchObject({ url: "https://a.test/media/new.png" });
-  expect(h.upload).toHaveBeenCalledWith(file, expect.any(AbortSignal));
+  expect(h.upload).toHaveBeenCalledWith(
+    file,
+    expect.any(AbortSignal),
+    undefined,
+    "emoji",
+  );
   expect(authoring([7, 9]).emoji.add).toBeUndefined();
   expect(authoring([7, 9]).emoji.addSupportsNoReplace).toBeUndefined();
   expect(authoring([7, 9]).emoji.remove).toBeUndefined();
