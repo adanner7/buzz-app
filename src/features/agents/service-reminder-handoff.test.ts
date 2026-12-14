@@ -1,0 +1,356 @@
+// A desktop reminder's durable handoff when custody moves, its community
+// disconnects, or putting back an occurrence that never started keeps failing.
+import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { echo, setup } from "./service-setup";
+import { bot, channel, event } from "./service-testing";
+import { fileStore } from "./state";
+import type { AgentIdentity } from "./native";
+import type { ReadFilter, RelayEvent } from "../relay/events";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+afterAll(() => {
+  for (const level of ["log", "info", "warn", "error", "debug"] as const)
+    vi.spyOn(console, level).mockImplementation(() => {});
+});
+
+function gate<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((accept) => (resolve = accept));
+  return { promise, resolve };
+}
+
+const record = `buzz.agent.v1:${bot}`;
+const root = "e".repeat(64);
+const timer = {
+  type: "timer",
+  interest_id: "default",
+  prompt: "check in",
+  enabled: true,
+  interval_secs: 60,
+  armed_at: 1_000,
+  max_occurrences: 10,
+  expires_at: null,
+} as const;
+const watch = {
+  type: "event",
+  interest_id: "a",
+  enabled: true,
+  since: 1,
+  channels: [channel],
+  kinds: [9],
+} as const;
+
+/** A disk whose writes `write` may hold or fail first. */
+function disk(write?: (value: string | null) => Promise<void> | void) {
+  const files = new Map<string, string>();
+  const storage = fileStore(
+    new Map(),
+    async (key, value) => {
+      if (key === record) await write?.(value);
+      if (value === null) files.delete(key);
+      else files.set(key, value);
+    },
+    undefined,
+    async (key) => files.get(key) ?? null,
+  );
+  return { files, storage };
+}
+
+type Fixture = Awaited<ReturnType<typeof setup>>;
+
+/** Another copy claims the agent, as a heard event makes this copy ask. */
+async function takenOver(f: Fixture, id = "e1") {
+  const claims = f.native.claim.mock.calls.length;
+  f.native.claim.mockResolvedValue(false);
+  f.emit({ events: [event(id, { content: id, created_at: 1_061 })] });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(f.native.claim.mock.calls.length).toBeGreaterThan(claims);
+}
+
+/** Replaces the agent's runner while its handoff saves, so its turn never
+ * starts. */
+async function replaced(f: Fixture, identities: AgentIdentity[]) {
+  identities[0] = { ...echo, protectionRevision: 1 };
+  await f.service.refresh();
+}
+
+it.each(["before", "during", "after"] as const)(
+  "never starts or rewrites a reminder another copy took over %s its handoff saved",
+  async (at) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const lookup = gate();
+    const writing = gate();
+    const written = gate();
+    const turn = gate();
+    const { files, storage } = disk(async (value) => {
+      if (at === "during" && value?.includes('"delivery":"handing-off"')) {
+        writing.resolve();
+        await written.promise;
+      }
+    });
+    const f = await setup({
+      identities: [echo],
+      storage,
+      extend: ({ native }) => {
+        const query = native.query.getMockImplementation();
+        native.query.mockImplementation(async (member, filters) => {
+          if (!(filters as ReadFilter[]).some((f) => f.ids?.includes(root)))
+            return (await query?.(member, filters)) ?? [];
+          if (at === "before") await lookup.promise;
+          return [event(root, { tags: [["h", channel]] })] as RelayEvent[];
+        });
+      },
+    });
+    try {
+      f.run.mockImplementation(async ({ trigger }) => {
+        if (trigger.type === "timer") await turn.promise;
+      });
+      await f.service.save(bot, {
+        attentionEnabled: true,
+        attention: {
+          "watch/tick": { ...timer, channel, root },
+          "watch/a": watch,
+        } as never,
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      if (at === "before") {
+        await takenOver(f);
+        lookup.resolve();
+      } else if (at === "during") {
+        await writing.promise;
+        await takenOver(f);
+        written.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+      } else {
+        await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+        await takenOver(f);
+      }
+      const theirs = "the other copy's record";
+      if (at !== "before") files.set(record, theirs);
+      turn.resolve();
+      await vi.advanceTimersByTimeAsync(400_000);
+      expect(f.run).toHaveBeenCalledTimes(at === "after" ? 1 : 0);
+      if (at === "before") expect(files.get(record)).not.toContain("handing");
+      else expect(files.get(record)).toBe(theirs);
+    } finally {
+      lookup.resolve();
+      written.resolve();
+      turn.resolve();
+      await f.ctx.fiber.dispose();
+    }
+  },
+);
+
+it("leaves another copy's record when its community disconnects before a reminder settles", async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const turn = gate();
+  const { files, storage } = disk();
+  const f = await setup({ identities: [echo], storage });
+  try {
+    f.run.mockImplementation(async ({ trigger }) => {
+      if (trigger.type === "timer") await turn.promise;
+    });
+    await f.service.save(bot, {
+      attentionEnabled: true,
+      attention: { "watch/tick": timer },
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+    f.connect(false);
+    await vi.waitFor(() => expect(f.native.release).toHaveBeenCalledWith(bot));
+    const theirs = files.get(record)?.replace('"used":1', '"used":5');
+    if (!theirs?.includes('"used":5')) throw new Error("Expected a handoff");
+    files.set(record, theirs);
+    turn.resolve();
+    await vi.advanceTimersByTimeAsync(5_000);
+    f.connect(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(files.get(record)).toBe(theirs);
+    expect(f.run).toHaveBeenCalledOnce();
+  } finally {
+    turn.resolve();
+    await f.ctx.fiber.dispose();
+  }
+});
+
+it("settles a reminder when its community disconnects while another community still runs the agent", async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const turn = gate();
+  const { files, storage } = disk();
+  const f = await setup({ storage });
+  try {
+    await f.service.create({ type: "example/echo", name: "Echo" });
+    f.select(f.second.origin);
+    await vi.waitFor(() =>
+      expect(f.service.joinable().map((agent) => agent.key)).toEqual([bot]),
+    );
+    await f.service.join(bot);
+    f.run.mockImplementation(async ({ trigger }) => {
+      if (trigger.type === "timer") await turn.promise;
+    });
+    await f.service.save(bot, {
+      attentionEnabled: true,
+      attention: { "watch/tick": timer },
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() =>
+      expect(
+        f.run.mock.calls.filter(([{ trigger }]) => trigger.type === "timer"),
+      ).toHaveLength(1),
+    );
+    expect(files.get(record)).toContain("handing-off");
+    f.connect(false);
+    turn.resolve();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.native.release).not.toHaveBeenCalled();
+    expect(files.get(record)).toContain('"used":1');
+    expect(files.get(record)).not.toContain("handing-off");
+  } finally {
+    turn.resolve();
+    await f.ctx.fiber.dispose();
+  }
+});
+
+/** A reminder whose turn never started, and whose occurrence can't be put
+ * back until `recovers` says the disk works again. */
+async function unstarted(
+  recovers: (failures: number) => boolean,
+  attention: Record<string, unknown> = { "watch/tick": timer },
+) {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const identities: AgentIdentity[] = [echo];
+  const writing = gate();
+  const written = gate();
+  let failures = 0;
+  const { files, storage } = disk(async (value) => {
+    if (value?.includes('"delivery":"handing-off"')) {
+      if (failures) return;
+      writing.resolve();
+      await written.promise;
+    } else if (
+      files.get(record)?.includes("handing-off") &&
+      !recovers(failures)
+    ) {
+      failures++;
+      throw new Error("disk full");
+    }
+  });
+  const f = await setup({ identities, storage });
+  await f.service.save(bot, {
+    attentionEnabled: true,
+    attention: attention as never,
+  });
+  await vi.advanceTimersByTimeAsync(60_000);
+  await writing.promise;
+  await replaced(f, identities);
+  written.resolve();
+  await vi.waitFor(() => expect(failures).toBe(1));
+  expect(f.run).not.toHaveBeenCalled();
+  return { f, files };
+}
+
+it("puts back a reminder that never started once its disk recovers after 400 seconds", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  let until = Number.POSITIVE_INFINITY;
+  const { f, files } = await unstarted(() => Date.now() >= until, {
+    "watch/tick": { ...timer, max_occurrences: 1 },
+  });
+  until = Date.now() + 400_000;
+  try {
+    await vi.advanceTimersByTimeAsync(700_000);
+    expect(files.get(record)).not.toContain("handing-off");
+    expect(f.service.find(bot)?.timers["watch/tick"]?.delivery).not.toBe(
+      "uncertain",
+    );
+    await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+  } finally {
+    warn.mockRestore();
+    await f.ctx.fiber.dispose();
+  }
+});
+
+it("stops putting back a reminder when the app stops", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const { f } = await unstarted(() => false);
+  const tries = () =>
+    warn.mock.calls.filter(
+      ([text]) => text === "Reminder handoff was not settled",
+    ).length;
+  await vi.advanceTimersByTimeAsync(700_000);
+  expect(tries()).toBeGreaterThan(5);
+  try {
+    await f.ctx.fiber.dispose();
+    const stopped = tries();
+    await vi.advanceTimersByTimeAsync(3_000_000);
+    expect(tries()).toBe(stopped);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it("starts both occurrences of a twice-run reminder when the next falls due while the first is put back", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  // Putting the first back fails at 0, 5, 15 and 35 seconds; the next falls
+  // due at 60 seconds, before the retry at 75.
+  const { f, files } = await unstarted((failures) => failures >= 4, {
+    "watch/tick": { ...timer, max_occurrences: 2 },
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(200_000);
+    await vi.waitFor(() => expect(f.run).toHaveBeenCalledTimes(2));
+    // Both counted, it is spent.
+    await vi.waitFor(() =>
+      expect(f.service.find(bot)?.attention["watch/tick"]).toBeUndefined(),
+    );
+    expect(files.get(record)).not.toContain("handing-off");
+  } finally {
+    warn.mockRestore();
+    await f.ctx.fiber.dispose();
+  }
+});
+
+it("skips only the occurrence being put back when its wake is cancelled", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  let cancelled = false;
+  const { f, files } = await unstarted(() => cancelled, {
+    "watch/tick": { ...timer, max_occurrences: 3 },
+    "watch/a": watch,
+  });
+  try {
+    f.emit({ events: [event("e1", { content: "e1", created_at: 1_061 })] });
+    await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+    const attention = f.run.mock.calls[0]?.[0].agent.attention;
+    if (!attention) throw new Error("Expected a run");
+    expect(attention.wakes({ watch: "tick" }).wakes).toEqual([
+      expect.objectContaining({ id: "timer/tick@1060", state: "held" }),
+    ]);
+    attention.cancelWake("timer/tick@1060");
+    cancelled = true;
+    expect(attention.wakes({ watch: "tick" }).wakes).toEqual([]);
+    // Saved as used once its retry comes, before the next one is due.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(files.get(record)).not.toMatch(/handing-off|uncertain/);
+    expect(files.get(record)).toContain('"used":1');
+    expect(f.service.find(bot)?.timers["watch/tick"]?.delivery).toBeUndefined();
+    expect(f.run).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(70_000);
+    await vi.waitFor(() =>
+      expect(
+        f.run.mock.calls.filter(([{ trigger }]) => trigger.type === "timer"),
+      ).toHaveLength(1),
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(
+      f.run.mock.calls.filter(([{ trigger }]) => trigger.type === "timer"),
+    ).toHaveLength(1);
+    expect(f.service.find(bot)?.timers["watch/tick"]).toMatchObject({
+      used: 2,
+    });
+    expect(files.get(record)).toContain('"used":2');
+  } finally {
+    warn.mockRestore();
+    await f.ctx.fiber.dispose();
+  }
+});

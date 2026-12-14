@@ -854,6 +854,12 @@ export class AgentRunners {
   private readonly failedSources = new WeakSet<AttentionObject>();
   /** Handoffs whose turn this copy is still running or settling. */
   private readonly handingOff = new Set<symbol>();
+  /** A timer's occurrence that never started, still being put back: its
+   * later ones wait, and a cancel skips it instead. */
+  private readonly puttingBack = new WeakMap<
+    AttentionObject,
+    { due: TimerState; skipped: boolean }
+  >();
   /** A timer occurrence whose turn failed to start, retried after `after`. */
   private readonly timerHandoffRetry = new WeakMap<
     AttentionObject,
@@ -1092,9 +1098,9 @@ export class AgentRunners {
     )
       this.followUpHolds.delete(key);
   }
-  /** How many times another copy was confirmed to hold `key`'s agent:
-   * work started before a change may be stale even if this copy holds it
-   * again. */
+  /** How many times another copy was confirmed to hold `key`'s agent, or
+   * this copy let it go so another could: work started before a change may
+   * be stale even if this copy holds it again. */
   custodyGeneration(key: AgentKey) {
     return this.custodyLosses.get(pubkeyOf(key)) ?? 0;
   }
@@ -3651,11 +3657,21 @@ export class AgentRunners {
       this.handingOff.has((state as HandoffTimerState)[timerHandoffId])
     );
   }
-  /** Whether the occurrence due now waits out its own failed start; a later
-   * occurrence, as after a cancel, starts on time. */
+  /** Whether the occurrence due now waits out its own failed start, or an
+   * earlier one still to be put back; a later occurrence, as after a cancel,
+   * starts on time. */
   private retryWaits(object: AttentionObject, state: TimerState, now: number) {
     const retry = this.timerHandoffRetry.get(object);
-    return retry?.due === state.nextDue && now < retry.after;
+    return (
+      !!this.putBack(object) ||
+      (retry?.due === state.nextDue && now < retry.after)
+    );
+  }
+  /** The state a timer has once its occurrence that never started is put
+   * back, while that is still to be done and the occurrence wasn't skipped. */
+  private putBack(object: AttentionObject | undefined) {
+    const pending = object && this.puttingBack.get(object);
+    return pending && !pending.skipped ? pending.due : undefined;
   }
 
   /** The id wake_list gives a waiting job, stable while it waits. */
@@ -3764,7 +3780,8 @@ export class AgentRunners {
     for (const object of Object.values(agent.attention)) {
       const timer = object.value;
       if (timer.type !== "timer" || !timer.enabled) continue;
-      const state = timerState(timer, timers[object.slug], now);
+      const state =
+        this.putBack(object) ?? timerState(timer, timers[object.slug], now);
       if (now < state.nextDue || timerSpent(timer, state, now)) continue;
       if (running.has(timerWakeId(object.slug, state.nextDue))) continue;
       const member = timer.channel
@@ -3899,6 +3916,14 @@ export class AgentRunners {
           "invalid-operation",
           `an attention change is saving; try cancelling wake ${id} again`,
         );
+      // One still being put back is skipped by not putting it back.
+      const object = agent.attention[slug];
+      const pending = object && this.puttingBack.get(object);
+      if (pending && !pending.skipped) {
+        pending.skipped = true;
+        void this.drain(runner);
+        return listed;
+      }
       const now = seconds();
       const state = timerState(timer, saved, now);
       this.host.progress(key, {
@@ -4365,7 +4390,12 @@ export class AgentRunners {
     const timerHandoff = job.timerHandoff;
     let timerHandoffWrite: Promise<AgentRecord> | undefined;
     const beforeTimerHandoff = async (stillReady: () => boolean) => {
-      const current = () => !signal.aborted && stillReady();
+      // Another copy that held the agent since this turn began may run the
+      // same occurrence.
+      const current = () =>
+        !signal.aborted &&
+        this.custodyGeneration(agent.key) === custody &&
+        stillReady();
       if (trigger.type !== "timer" || !timerHandoff || !current()) return false;
       const { slug, timer } = trigger;
       this.handingOff.add(timerHandoff.next[timerHandoffId]);
@@ -4783,6 +4813,7 @@ export class AgentRunners {
             });
           }
           const saved = await timerHandoffWrite?.catch(() => undefined);
+          const pending = { due: timerHandoff.due, skipped: false };
           // Once another copy has held the agent, this copy's record may be
           // stale, so it no longer writes it, even after custody returns.
           const settle = () =>
@@ -4799,11 +4830,12 @@ export class AgentRunners {
               const { delivery: _, [timerHandoffId]: _id, ...finished } = state;
               let settled: TimerState = finished;
               if (!attempted) {
-                settled = {
-                  ...finished,
-                  used: due.used,
-                  nextDue: state === next ? due.nextDue : state.nextDue,
-                };
+                if (!pending.skipped)
+                  settled = {
+                    ...finished,
+                    used: due.used,
+                    nextDue: state === next ? due.nextDue : state.nextDue,
+                  };
               } else if (
                 lifetime.aborted ||
                 !working.ok() ||
@@ -4817,20 +4849,38 @@ export class AgentRunners {
               };
             });
           // A turn that never started can run later, so keep putting its
-          // occurrence back; a started one keeps its handoff, never resent.
+          // occurrence back while this runner lasts, and hold its later ones
+          // meanwhile; a started one keeps its handoff, never resent.
           for (
             let delay = 5;
-            saved?.timers?.[slug] === timerHandoff.next;
-            delay *= 2
+            saved?.timers?.[slug] === timerHandoff.next &&
+            this.runners.get(runner.key) === runner;
+            delay = Math.min(300, delay * 2)
           ) {
             try {
               await settle();
               break;
             } catch (error) {
               console.warn("Reminder handoff was not settled", error);
-              if (attempted || delay > 300) break;
-              await new Promise((resolve) => setTimeout(resolve, delay * 1000));
+              if (attempted || !object) break;
+              this.puttingBack.set(object, pending);
+              // Retiring the runner, as when the app stops, ends the wait; a
+              // replaced one's retry comes early.
+              const { signal } = runner.controller;
+              await new Promise<void>((resolve) => {
+                const done = () => {
+                  clearTimeout(wait);
+                  signal.removeEventListener("abort", done);
+                  resolve();
+                };
+                const wait = setTimeout(done, delay * 1000);
+                signal.addEventListener("abort", done);
+              });
             }
+          }
+          if (object && this.puttingBack.get(object) === pending) {
+            this.puttingBack.delete(object);
+            this.wake(agent.key);
           }
           if (this.handingOff.delete(timerHandoff.next[timerHandoffId]))
             this.host.timerHandoffsChanged?.();
@@ -5224,6 +5274,7 @@ export class AgentRunners {
       // It stays held while the agent runs here in another community.
       for (const other of this.runners.values())
         if (other.member.pubkey === pubkey && this.runs(other.key)) return;
+      this.custodyLosses.set(pubkey, (this.custodyLosses.get(pubkey) ?? 0) + 1);
       await this.host.custody
         ?.release(pubkey)
         .catch((error) =>
