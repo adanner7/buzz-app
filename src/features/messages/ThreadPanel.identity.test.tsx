@@ -14,6 +14,7 @@ import type { ChannelMessage } from "../relay/contracts";
 import { createRelaySession } from "../relay/session";
 import type { LiveCallbacks } from "../relay/live";
 import {
+  flush,
   keypair,
   message,
   profile,
@@ -21,6 +22,13 @@ import {
   signed,
   threadWindowPage,
 } from "../relay/testing";
+import { Context } from "@deepseek-ai/cordis";
+import { PluginRuntime } from "../../plugins/runtime";
+import {
+  ConversationHost,
+  type ConversationHostServices,
+} from "../conversation/ConversationHost";
+import { PanelsService } from "../panels/service";
 import { PluginMarkdown } from "./PluginMarkdown";
 import { ThreadPanel } from "./ThreadPanel";
 import { createAgentActivity } from "../agents/activity";
@@ -54,6 +62,7 @@ afterAll(() => {
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 it.each([false, true])(
@@ -247,10 +256,12 @@ it("keeps a standalone activity root subscribed to its request through completio
   }
 });
 
-it("routes PluginMarkdown links in a thread's trailing slot through onOpenLink and leaves modified clicks to the browser", async () => {
+it("opens matching PluginMarkdown links from a thread's trailing slot with the thread root and opens desktop modified clicks in the browser", async () => {
+  const viewer = keypair();
   const author = keypair();
   const root = message(author, "a", "Thread root", 1);
-  const wire = scriptedTransport(keypair().pubkey, keypair().pubkey);
+  const scope = `https://community.example:${viewer.pubkey}`;
+  const wire = scriptedTransport(viewer.pubkey, keypair().pubkey, { scope });
   let traffic!: LiveCallbacks;
   const owner = createRelaySession({
     ...wire.transport,
@@ -265,55 +276,114 @@ it("routes PluginMarkdown links in a thread's trailing slot through onOpenLink a
     },
   });
   traffic.receive([root]);
-  const onOpenLink = vi.fn(() => true);
+  const ctx = new Context();
+  const runtime = new PluginRuntime(ctx, async () => ({
+    apply(pluginCtx: Context) {
+      pluginCtx.panels.register({
+        id: "docs",
+        title: "Document",
+        matches: (url) => url.startsWith("https://example.org/docs/"),
+        component: ({ target, context }) => (
+          <p>
+            Doc panel: {target} (root {context?.rootId ?? "none"})
+          </p>
+        ),
+      });
+    },
+  }));
+  const panels = new PanelsService(ctx);
+  runtime.reconcile([
+    {
+      manifest: { id: "example.docs", name: "Docs", apiVersion: 1 },
+      enabled: true,
+      source: "bundled",
+      revision: "1",
+      previous: null,
+      reloadable: false,
+      error: null,
+    },
+  ]);
+  await flush();
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("isTauri", true);
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  const host: ConversationHostServices = {
+    panels,
+    relay: {
+      snapshot: () => ({ status: "ready", session: owner.session, scope }),
+    } as unknown as ConversationHostServices["relay"],
+    navigation: {
+      open: async () => ({ status: "opened" as const }),
+    } as unknown as ConversationHostServices["navigation"],
+  };
   try {
     render(
-      <ThreadPanel
+      <ConversationHost
+        host={host}
         session={owner.session}
-        scope="thread-trailing-test"
-        channelName="A"
+        scope={scope}
         channelId="a"
-        messageId={root.id}
-        close={() => {}}
-        onOpenLink={onOpenLink}
-        canOpenLink={() => true}
-        trailing={{
-          restHeight: 124,
-          content: () => (
-            <PluginMarkdown content="[Doc](https://example.org/docs/spec)" />
-          ),
-        }}
-      />,
+        channelName="A"
+        threadId={root.id}
+      >
+        {({ onOpenLink, canOpenLink }) => (
+          <ThreadPanel
+            session={owner.session}
+            scope={scope}
+            channelName="A"
+            channelId="a"
+            messageId={root.id}
+            close={() => {}}
+            onOpenLink={onOpenLink}
+            canOpenLink={canOpenLink}
+            trailing={{
+              restHeight: 124,
+              content: () => (
+                <PluginMarkdown content="[Doc](https://example.org/docs/spec) [Other](https://example.org/docs/other)" />
+              ),
+            }}
+          />
+        )}
+      </ConversationHost>,
     );
     const link = await screen.findByRole("link", { name: "Doc" });
-    const plain = new MouseEvent("click", { bubbles: true, cancelable: true });
-    fireEvent(link, plain);
-    expect(plain.defaultPrevented).toBe(true);
-    expect(onOpenLink).toHaveBeenCalledExactlyOnceWith(
-      "https://example.org/docs/spec",
-      { rootId: root.id },
-    );
+    fireEvent.click(link);
+    expect(
+      await screen.findByText(
+        `Doc panel: https://example.org/docs/spec (root ${root.id})`,
+      ),
+    ).toBeVisible();
+    expect(
+      invoke.mock.calls.filter(([cmd]) => cmd === "plugin:opener|open_url"),
+    ).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
-    onOpenLink.mockClear();
     const modified = new MouseEvent("click", {
       bubbles: true,
       cancelable: true,
       ctrlKey: true,
     });
-    let prevented: boolean | undefined;
-    document.addEventListener(
-      "click",
-      (event) => {
-        prevented = event.defaultPrevented;
-        event.preventDefault();
-      },
-      { once: true },
-    );
-    fireEvent(link, modified);
-    expect(prevented).toBe(false);
-    expect(onOpenLink).not.toHaveBeenCalled();
+    fireEvent(screen.getByRole("link", { name: "Other" }), modified);
+    expect(modified.defaultPrevented).toBe(true);
+    expect(
+      screen.queryByText(/Doc panel: https:\/\/example\.org\/docs\/other/),
+    ).not.toBeInTheDocument();
+    expect(
+      invoke.mock.calls.filter(([cmd]) => cmd === "plugin:opener|open_url"),
+    ).toEqual([
+      [
+        "plugin:opener|open_url",
+        { url: "https://example.org/docs/other" },
+        undefined,
+      ],
+    ]);
   } finally {
     cleanup();
+    vi.stubGlobal("isTauri", undefined);
+    vi.stubGlobal("__TAURI_INTERNALS__", undefined);
+    await runtime.dispose();
+    await ctx.fiber.dispose();
     owner.dispose();
   }
 });

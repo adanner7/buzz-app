@@ -13,14 +13,21 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { stubAvatarBrowserApis } from "../agents/avatar-testing";
 stubAvatarBrowserApis();
+import { Context } from "@deepseek-ai/cordis";
+import { PluginRuntime } from "../../plugins/runtime";
 import { ChannelTimeline } from "./ChannelTimeline";
 import { PluginMarkdown } from "./PluginMarkdown";
 import { TypingIndicator } from "./TypingIndicator";
+import {
+  ConversationHost,
+  type ConversationHostServices,
+} from "../conversation/ConversationHost";
+import { PanelsService } from "../panels/service";
 import styles from "./Messages.module.css";
 import { createRelaySession } from "../relay/session";
 import { writeView } from "../../shared/view-state";
 import { foldMessages } from "../relay/fold";
-import { keypair, message } from "../relay/testing";
+import { flush, keypair, message } from "../relay/testing";
 import type { ChannelMessage, ChannelWindow } from "../relay/contracts";
 import {
   ActivityIndicatorPresentation,
@@ -617,50 +624,102 @@ it("wakes reading when the trailing card's layer scrolls", () => {
   expect(positioned).toHaveBeenCalled();
 });
 
-it("routes PluginMarkdown links in the trailing slot through the timeline's onOpenLink and leaves modified clicks to the browser", () => {
+it("opens matching PluginMarkdown links from the trailing slot in the conversation host panel and opens desktop modified clicks in the browser", async () => {
   const { owner, updates, content } = activityFixture();
-  const onOpenLink = vi.fn(() => true);
+  const root = new Context();
+  const runtime = new PluginRuntime(root, async () => ({
+    apply(ctx: Context) {
+      ctx.panels.register({
+        id: "issues",
+        title: "Issue",
+        matches: (url) => url.startsWith("https://example.org/issues/"),
+        component: ({ target }) => <p>Issue panel: {target}</p>,
+      });
+    },
+  }));
+  const panels = new PanelsService(root);
+  runtime.reconcile([
+    {
+      manifest: { id: "example.issues", name: "Issues", apiVersion: 1 },
+      enabled: true,
+      source: "bundled",
+      revision: "1",
+      previous: null,
+      reloadable: false,
+      error: null,
+    },
+  ]);
+  await flush();
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("isTauri", true);
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  const scope = `https://community.example:${owner.session.viewer}`;
+  const host: ConversationHostServices = {
+    panels,
+    relay: {
+      snapshot: () => ({ status: "ready", session: owner.session, scope }),
+    } as unknown as ConversationHostServices["relay"],
+    navigation: {
+      open: async () => ({ status: "opened" as const }),
+    } as unknown as ConversationHostServices["navigation"],
+  };
   try {
     render(
-      cloneElement(content(updates(2)), {
-        onOpenLink,
-        canOpenLink: () => true,
-        trailing: {
-          restHeight: 124,
-          content: () => (
-            <PluginMarkdown content="[Issue #7](https://example.org/issues/7)" />
-          ),
-        },
-      }),
+      <ConversationHost
+        host={host}
+        session={owner.session}
+        scope={scope}
+        channelId="alpha"
+        channelName="Alpha"
+      >
+        {({ onOpenLink, canOpenLink }) =>
+          cloneElement(content(updates(2)), {
+            scope,
+            onOpenLink,
+            canOpenLink,
+            trailing: {
+              restHeight: 124,
+              content: () => (
+                <PluginMarkdown content="[Issue #7](https://example.org/issues/7) [Issue #8](https://example.org/issues/8)" />
+              ),
+            },
+          })
+        }
+      </ConversationHost>,
     );
-    const link = screen.getByRole("link", { name: "Issue #7" });
-    const plain = new MouseEvent("click", { bubbles: true, cancelable: true });
-    fireEvent(link, plain);
-    expect(plain.defaultPrevented).toBe(true);
-    expect(onOpenLink).toHaveBeenCalledExactlyOnceWith(
-      "https://example.org/issues/7",
-    );
+    fireEvent.click(screen.getByRole("link", { name: "Issue #7" }));
+    expect(
+      await screen.findByText("Issue panel: https://example.org/issues/7"),
+    ).toBeVisible();
+    expect(
+      invoke.mock.calls.filter(([cmd]) => cmd === "plugin:opener|open_url"),
+    ).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
-    onOpenLink.mockClear();
     const modified = new MouseEvent("click", {
       bubbles: true,
       cancelable: true,
       ctrlKey: true,
     });
-    let prevented: boolean | undefined;
-    document.addEventListener(
-      "click",
-      (event) => {
-        prevented = event.defaultPrevented;
-        event.preventDefault();
-      },
-      { once: true },
-    );
-    fireEvent(link, modified);
-    expect(prevented).toBe(false);
-    expect(onOpenLink).not.toHaveBeenCalled();
+    fireEvent(screen.getByRole("link", { name: "Issue #8" }), modified);
+    expect(modified.defaultPrevented).toBe(true);
+    expect(
+      screen.queryByText("Issue panel: https://example.org/issues/8"),
+    ).not.toBeInTheDocument();
+    expect(
+      invoke.mock.calls.filter(([cmd]) => cmd === "plugin:opener|open_url"),
+    ).toEqual([
+      [
+        "plugin:opener|open_url",
+        { url: "https://example.org/issues/8" },
+        undefined,
+      ],
+    ]);
   } finally {
     cleanup();
+    await runtime.dispose();
+    await root.fiber.dispose();
     owner.dispose();
   }
 });

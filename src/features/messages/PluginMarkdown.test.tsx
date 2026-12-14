@@ -2,11 +2,18 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Context } from "@deepseek-ai/cordis";
 import { PluginRuntime } from "../../plugins/runtime";
+import {
+  ConversationHost,
+  type ConversationHostServices,
+} from "../conversation/ConversationHost";
 import { TargetOpenerProvider } from "../conversation/opener";
 import { ConversationService } from "../conversation/service";
+import { PanelsService } from "../panels/service";
+import { flush } from "../relay/testing";
 import {
   MAX_MARKDOWN_DEPTH,
   MAX_MARKDOWN_LENGTH,
@@ -205,23 +212,42 @@ it("uses shared code and table components without optional code actions", async 
   }
 });
 
-it("inherits the conversation TargetOpener on plain clicks and leaves modified clicks to the browser", async () => {
-  const { root, runtime, Markdown } = fixture();
-  const navigationOpen = vi.fn(async () => ({ status: "opened" as const }));
-  root.provide("navigation", {
-    open: navigationOpen,
-  } as unknown as import("../navigation/controller").Navigation);
-  const hostOpen = vi.fn((url: string) =>
-    url.startsWith("https://example.org/pulls/"),
-  );
+it("opens matching links in the conversation host panel on plain clicks and opens modified clicks in the desktop browser", async () => {
+  const root = new Context();
+  const runtime = new PluginRuntime(root, async () => ({
+    apply(ctx: Context) {
+      ctx.panels.register({
+        id: "pulls",
+        title: "Pull request",
+        matches: (url) => url.startsWith("https://example.org/pulls/"),
+        component: ({ target }) => <p>Pull panel: {target}</p>,
+      });
+    },
+  }));
+  const panels = new PanelsService(root);
+  const { Markdown } = new ConversationService(root).ui;
+  runtime.reconcile([
+    {
+      manifest: { id: "example.pulls", name: "Pulls", apiVersion: 1 },
+      enabled: true,
+      source: "bundled",
+      revision: "1",
+      previous: null,
+      reloadable: false,
+      error: null,
+    },
+  ]);
+  await flush();
   const invoke = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("isTauri", true);
   vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const viewer = "a".repeat(64);
+  const scope = `https://community.example:${viewer}`;
   const session = {
     unread: undefined,
-    viewer: "a".repeat(64),
-    scope: `https://community.example:${"a".repeat(64)}`,
+    viewer,
+    scope,
     channels: {
       list: () => ({ status: "ready", channels: [] }),
       describe: () => ({ state: "found", name: "Release", joined: true }),
@@ -229,59 +255,78 @@ it("inherits the conversation TargetOpener on plain clicks and leaves modified c
       subscribeList: () => () => {},
     },
   } as unknown as RelaySession;
-  try {
-    const view = render(
-      <TargetOpenerProvider canOpen={() => true} open={hostOpen}>
-        <Markdown
-          session={session}
-          content="[PR #1](https://example.org/pulls/1) [Release](buzz://channel/release)"
-        />
-      </TargetOpenerProvider>,
+  const host: ConversationHostServices = {
+    panels,
+    relay: {
+      snapshot: () => ({ status: "ready", session, scope }),
+    } as unknown as ConversationHostServices["relay"],
+    navigation: {
+      open: async () => ({ status: "opened" as const }),
+    } as unknown as ConversationHostServices["navigation"],
+  };
+  function LocalOverrideHarness() {
+    const [localTarget, setLocalTarget] = useState<string>();
+    return (
+      <ConversationHost
+        host={host}
+        session={session}
+        scope={scope}
+        channelId="release"
+        channelName="Release"
+      >
+        {({ onOpenLink, canOpenLink }) => (
+          <TargetOpenerProvider canOpen={canOpenLink} open={onOpenLink}>
+            {localTarget && <output>Local: {localTarget}</output>}
+            <Markdown
+              session={session}
+              openLink={(url) => {
+                if (!url.endsWith("/local")) return false;
+                setLocalTarget(url);
+                return true;
+              }}
+              content="[PR #1](https://example.org/pulls/1) [PR #2](https://example.org/pulls/2) [Local PR](https://example.org/pulls/local)"
+            />
+          </TargetOpenerProvider>
+        )}
+      </ConversationHost>
     );
-    const pr = screen.getByRole("link", { name: "PR #1" });
-    // Plain click routes through the conversation host's opener.
-    const plain = new MouseEvent("click", { bubbles: true, cancelable: true });
-    fireEvent(pr, plain);
-    expect(plain.defaultPrevented).toBe(true);
-    expect(hostOpen).toHaveBeenCalledWith("https://example.org/pulls/1");
-    expect(invoke).not.toHaveBeenCalled();
+  }
+  try {
+    render(<LocalOverrideHarness />);
 
-    // Primary-modified click on desktop bypasses the host opener and opens in browser.
-    hostOpen.mockClear();
+    // Plain click opens the matching conversation panel.
+    fireEvent.click(screen.getByRole("link", { name: "PR #1" }));
+    expect(
+      await screen.findByText("Pull panel: https://example.org/pulls/1"),
+    ).toBeVisible();
+    expect(invoke).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    // Primary-modified click on desktop bypasses the host panel and opens in browser.
     const modified = new MouseEvent("click", {
       bubbles: true,
       cancelable: true,
       metaKey: true,
     });
-    fireEvent(pr, modified);
+    fireEvent(screen.getByRole("link", { name: "PR #2" }), modified);
     expect(modified.defaultPrevented).toBe(true);
-    expect(hostOpen).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText("Pull panel: https://example.org/pulls/2"),
+    ).not.toBeInTheDocument();
     expect(invoke).toHaveBeenCalledExactlyOnceWith(
       "plugin:opener|open_url",
-      { url: "https://example.org/pulls/1" },
+      { url: "https://example.org/pulls/2" },
       undefined,
     );
 
-    // When the conversation host declines a Buzz link, navigation fallback still runs.
-    await userEvent.click(screen.getByRole("link", { name: "Release" }));
-    expect(hostOpen).toHaveBeenCalledWith("buzz://channel/release");
-    expect(navigationOpen).toHaveBeenCalledOnce();
-
-    // Explicit openLink override still runs before the conversation host opener.
-    hostOpen.mockClear();
-    const override = vi.fn(() => true);
-    view.rerender(
-      <TargetOpenerProvider canOpen={() => true} open={hostOpen}>
-        <Markdown
-          session={session}
-          openLink={override}
-          content="[PR #1](https://example.org/pulls/1)"
-        />
-      </TargetOpenerProvider>,
-    );
-    fireEvent.click(screen.getByRole("link", { name: "PR #1" }));
-    expect(override).toHaveBeenCalledWith("https://example.org/pulls/1");
-    expect(hostOpen).not.toHaveBeenCalled();
+    // Explicit openLink override handles its link before the conversation host panel.
+    fireEvent.click(screen.getByRole("link", { name: "Local PR" }));
+    expect(
+      await screen.findByText("Local: https://example.org/pulls/local"),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("Pull panel: https://example.org/pulls/local"),
+    ).not.toBeInTheDocument();
   } finally {
     cleanup();
     await runtime.dispose();
