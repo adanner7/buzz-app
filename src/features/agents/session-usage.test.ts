@@ -139,27 +139,40 @@ it("drops a community's saves not yet written when it is purged, and deletes aft
   vi.useRealTimers();
 });
 
-it("writes nothing after a failed write until the community's cache is purged", async () => {
+it("keeps saving after a failed write, but drops a save that counts on the lost ones until a purge", async () => {
   vi.useFakeTimers();
   db.log = [];
   const agent = { relay: "wss://failing.example", owner: "e".repeat(64) };
   const scope = `https://failing.example:${"e".repeat(64)}`;
   const cache = usageCache(agent);
+  const write = async () => {
+    vi.runAllTimers();
+    await vi.waitFor(() => expect(db.log.at(-1)).toMatch(/^put /));
+  };
   cache.save("goose", "sessions", "1", {});
-  vi.runAllTimers();
-  await Promise.resolve();
+  await write();
   db.fail();
-  await vi.waitFor(() => expect(db.log).toEqual(["put sessions", "failed"]));
-  // A later save, such as a listing that counts on the sessions, is dropped.
-  cache.save("goose", "listed", "1", {});
-  vi.runAllTimers();
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(db.log).toEqual(["put sessions", "failed"]);
+  await vi.waitFor(() => expect(db.log.at(-1)).toBe("failed"));
+  // Another harness's save, and goose's own, still go; a goose listing of
+  // the sessions before it does not.
+  cache.save("claude-code", "digest", "1", {});
+  cache.save("goose", "listed", "1", {}, { afterSaved: true });
+  cache.save("goose", "newer", "1", {});
+  await write();
+  db.finish();
+  await vi.waitFor(() => expect(db.log.at(-1)).toBe("written"));
+  expect(db.log).toEqual([
+    "put sessions",
+    "failed",
+    "put digest",
+    "put newer",
+    "written",
+  ]);
   await purgeUsageCache(scope);
-  usageCache(agent).save("goose", "after", "1", {});
-  vi.runAllTimers();
-  await vi.waitFor(() => expect(db.log.at(-1)).toBe("put after"));
+  db.log = [];
+  usageCache(agent).save("goose", "after", "1", {}, { afterSaved: true });
+  await write();
+  expect(db.log).toEqual(["put after"]);
   db.finish();
   vi.useRealTimers();
 });

@@ -576,7 +576,9 @@ async function listing(
               listed === mine && !!prior && current.held.get(target) === prior;
             if (!holds && !fill(target)) continue;
             current.held.set(target, listed);
-            target.save(HARNESS, listedKey(key), String(before), listed);
+            target.save(HARNESS, listedKey(key), String(before), listed, {
+              afterSaved: true,
+            });
           }
         })
         .finally(() => {
