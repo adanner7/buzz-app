@@ -30,7 +30,7 @@ import {
   createLocalAgentActivity,
   stepText,
 } from "../../features/agents/local-activity";
-import { ownerReads, readyOwnerReads } from "../../features/agents/reads";
+import { ownerReads, readyAgentReads } from "../../features/agents/reads";
 import { ReadError } from "../../features/relay/errors";
 import {
   localStore,
@@ -4385,7 +4385,7 @@ it("waits after a reconnect until a workflow mention's DM is typed, then answers
       signal: AbortSignal,
       channelId: string | undefined,
     ) =>
-      readyOwnerReads(
+      readyAgentReads(
         community,
         { ...agent, relay: "wss://relay.example" },
         signal,

@@ -2144,7 +2144,7 @@ it("refuses the turn of a conversation whose folder is gone, naming the folder",
   expect(published.at(-1)?.content).toContain("/repos/worktree");
 });
 
-/** Reads that wait for Buzz to be back, as `readyOwnerReads` does. */
+/** Reads that wait for Buzz to be back, as `readyAgentReads` does. */
 function waitingReads(runtime: PiRuntime) {
   const back = deferred<void>();
   const readyReads = vi.fn(

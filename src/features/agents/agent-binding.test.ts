@@ -2,7 +2,7 @@
 import { expect, it, vi } from "vitest";
 import type { AgentBinding } from "./agent-binding";
 import type { AgentReads, MemoryListing } from "./reads";
-import { readyAgentReads, readyOwnerReads } from "./reads";
+import { readyAgentReads } from "./reads";
 import { setup } from "./service-setup";
 import type { AgentsService } from "./service";
 import { bot, fakeRelay, sibling, viewer } from "./service-testing";
@@ -99,10 +99,6 @@ it("reads a session signed in as the agent itself", async () => {
   const signal = new AbortController().signal;
   const reads: AgentReads = await readyAgentReads(relay, agent, signal);
   expect(reads.connection).toBe(session);
-  // The owner's reads still answer only for the owner's own session.
-  await expect(
-    readyOwnerReads(relay, agent, AbortSignal.timeout(50)),
-  ).rejects.toThrow();
   const solo = {
     snapshot: () => ({
       status: "ready",

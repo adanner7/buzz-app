@@ -107,7 +107,10 @@ function setup(
     agentStore = localStore(storage),
     workflowAuthority = "workflow-authority",
     gone = [],
+    viewer = alice,
   }: {
+    /** Who the community session is signed in as. */
+    viewer?: string;
     /** Folders that no longer exist. */
     gone?: readonly string[];
     /** Agent storage, which desktop keeps apart from `storage`. */
@@ -190,9 +193,9 @@ function setup(
     snapshot: () => ({
       status: "ready",
       session,
-      viewer: alice,
+      viewer,
       origin: "https://acp.example",
-      scope: `https://acp.example:${alice}`,
+      scope: `https://acp.example:${viewer}`,
     }),
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -345,6 +348,14 @@ describe("AcpRuntime", () => {
         signingAuthority: "workflow-authority",
       }),
     );
+  });
+
+  it("runs a turn on a session signed in as the agent itself", async () => {
+    const config = await confirmed();
+    const { fake, deliver, sync } = setup({}, { viewer: self });
+    sync(config);
+    await deliver(message("1", "@Opal hello"), config).run;
+    await vi.waitFor(() => expect(fake.harnesses[0]?.turns).toHaveLength(1));
   });
 
   it("keeps each community membership's handle for its own sessions' tools", async () => {

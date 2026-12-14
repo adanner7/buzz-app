@@ -90,7 +90,7 @@ import { standalonePrompt } from "../goose/runtime";
 import { readAuthorNames } from "../../features/agent-harness/author-names";
 import {
   ownerReads,
-  readyOwnerReads,
+  readyAgentReads,
   workflowMarked,
 } from "../../features/agents/reads";
 import { workflowOf } from "../../features/agents/owner-attestation";
@@ -476,7 +476,7 @@ export class AcpRuntime {
       // A workflow's mention waits out a reconnect; the check below decides.
       const ready = workflowMarked(trigger.event, agent.owner);
       const reads = ready
-        ? await readyOwnerReads(
+        ? await readyAgentReads(
             this.relay(agent.key),
             agent,
             signal,
@@ -509,7 +509,7 @@ export class AcpRuntime {
     // community, or one still listing its channels, does not know yet: it
     // waits, as a workflow's mention does, rather than answer a Solo chat or
     // a DM as a thread. A community that knows it answers at once.
-    await readyOwnerReads(
+    await readyAgentReads(
       this.relay(agent.key),
       agent,
       signal,
@@ -524,6 +524,7 @@ export class AcpRuntime {
       agent.owner,
       channel,
       signal,
+      agent.pubkey,
     );
     const topLevel = solo || wake?.topLevel === true;
     if (wake && !wakeLands(wake, topLevel)) return ignored?.();

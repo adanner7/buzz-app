@@ -200,7 +200,8 @@ export function workflowMarked(event: RelayEvent, owner: string) {
 const OWN_RETRY_MS = 1_000;
 const OWN_RETRY_MAX_MS = 15_000;
 
-/** `ownerReads` of the agent's own community and owner, once the community is
+/** `ownerReads` of the agent's own community, through a session signed in as
+ * its owner or as the agent itself, once the community is
  * ready, has listed its channels and knows the kind of `channelId`, which a
  * turn needs to tell where to answer: now when it has, or after the reconnect
  * under way, through a new session in the same community and owner if that
@@ -210,26 +211,6 @@ const OWN_RETRY_MAX_MS = 15_000;
  * disconnected or fails in a way the service does not recover from by itself,
  * or when `signal` aborts first. It waits for the service's own notifications
  * and never reconnects. Its errors name what waits, `what`. */
-export function readyOwnerReads(
-  relay: RelayData | undefined,
-  agent: Readonly<{ relay: string; owner: string; pubkey: string }>,
-  signal: AbortSignal,
-  channelId?: string,
-  what = "Workflow request",
-  agentReads?: () => AgentReads | undefined,
-): Promise<AgentReads> {
-  return readyReads(
-    [agent.owner],
-    relay,
-    agent,
-    signal,
-    channelId,
-    what,
-    agentReads,
-  );
-}
-/** `readyOwnerReads` of a session signed in as the agent's owner or as the
- * agent itself, as an agent's own turns may be. */
 export function readyAgentReads(
   relay: RelayData | undefined,
   agent: Readonly<{ relay: string; owner: string; pubkey: string }>,
@@ -237,25 +218,6 @@ export function readyAgentReads(
   channelId?: string,
   what = "Workflow request",
   agentReads?: () => AgentReads | undefined,
-): Promise<AgentReads> {
-  return readyReads(
-    [agent.owner, agent.pubkey],
-    relay,
-    agent,
-    signal,
-    channelId,
-    what,
-    agentReads,
-  );
-}
-function readyReads(
-  viewers: readonly string[],
-  relay: RelayData | undefined,
-  agent: Readonly<{ relay: string; owner: string; pubkey: string }>,
-  signal: AbortSignal,
-  channelId: string | undefined,
-  what: string,
-  agentReads: (() => AgentReads | undefined) | undefined,
 ): Promise<AgentReads> {
   const unavailable = () =>
     new Error(`${what} could not start: its community is no longer connected.`);
@@ -276,7 +238,7 @@ function readyReads(
       if (
         snapshot.origin !== origin ||
         !snapshot.viewer ||
-        !viewers.includes(snapshot.viewer) ||
+        ![agent.owner, agent.pubkey].includes(snapshot.viewer) ||
         snapshot.scope !== relayPartition(origin, snapshot.viewer)
       )
         return undefined;
