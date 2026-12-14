@@ -3306,7 +3306,7 @@ function ThreadMessages({
         {/* After the history, so keyboard order follows the card's place
             between the history and the composer. */}
         {sheet && (
-          <TargetOpenerProvider canOpen={canOpenLink} open={onOpenLink}>
+          <TargetOpenerProvider canOpen={canOpenLink} open={openViewLink}>
             {sheet}
           </TargetOpenerProvider>
         )}

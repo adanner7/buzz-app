@@ -291,6 +291,7 @@ it("routes PluginMarkdown links in a thread's trailing slot through onOpenLink a
     expect(plain.defaultPrevented).toBe(true);
     expect(onOpenLink).toHaveBeenCalledExactlyOnceWith(
       "https://example.org/docs/spec",
+      { rootId: root.id },
     );
 
     onOpenLink.mockClear();
