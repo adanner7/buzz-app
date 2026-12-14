@@ -3741,6 +3741,21 @@ async fn upload(
     upload_file(host, None, url, (kind, None), path, hash, progress).await
 }
 
+#[test]
+fn upload_auth_signs_only_a_known_usage() {
+    assert_eq!(
+        upload_tags("hash", Some("avatar")),
+        [vec!["x", "hash"], vec!["usage", "avatar"]]
+    );
+    for rejected in [None, Some("banner"), Some("Attachment"), Some("")] {
+        assert_eq!(
+            upload_tags("hash", rejected),
+            [vec!["x", "hash"]],
+            "{rejected:?}"
+        );
+    }
+}
+
 fn upload_descriptor(bytes: &[u8]) -> serde_json::Value {
     let hash = hex::encode(Sha256::digest(bytes));
     serde_json::json!({

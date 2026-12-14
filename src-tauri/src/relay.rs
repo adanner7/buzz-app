@@ -1502,6 +1502,17 @@ async fn upload_file(
     result
 }
 
+/// Tags for the upload's auth event. A known usage tells the relay which
+/// variant to build (block/buzz docs/media-handling.md, "Upload usage"); the
+/// allowlist mirrors `UPLOAD_USAGES` in src/features/relay/attachment-limits.ts.
+fn upload_tags(hash: &str, usage: Option<&str>) -> Vec<Vec<String>> {
+    let mut tags = vec![vec!["x".into(), hash.into()]];
+    if let Some(usage) = usage.filter(|usage| matches!(*usage, "emoji" | "attachment" | "avatar")) {
+        tags.push(vec!["usage".into(), usage.into()]);
+    }
+    tags
+}
+
 async fn upload_file_authorized(
     host: &IdentityHost,
     authorization: AuthorizationContext<'_>,
@@ -1516,12 +1527,7 @@ async fn upload_file_authorized(
         .filter(|kind| valid_type(kind))
         .unwrap_or("application/octet-stream");
     let file = std::fs::File::open(path).map_err(upload_spool::storage_error)?;
-    let mut tags = vec![vec!["x".into(), hash.clone()]];
-    // Tells the relay which variant to build at upload (block/buzz
-    // docs/media-handling.md, "Upload usage").
-    if let Some(usage) = usage.filter(|usage| matches!(*usage, "emoji" | "attachment" | "avatar")) {
-        tags.push(vec!["usage".into(), usage.into()]);
-    }
+    let tags = upload_tags(&hash, usage);
     let auth = blossom_auth(host, &url, "upload", "Upload attachment", tags).await?;
     let mut request = client()?.put(url);
     if let Some(header) = authorization.assertion.and_then(Authorization::header) {

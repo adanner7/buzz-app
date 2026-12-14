@@ -9,12 +9,10 @@ import {
   relayRejection,
   UPLOAD_MAX_BYTES,
   UPLOAD_TIMEOUT_MS,
+  UPLOAD_USAGES,
 } from "../src/features/relay/attachment-limits.ts";
 import { videoDemuxer } from "../src/features/relay/video-preparation.ts";
 export { UPLOAD_MAX_BYTES, UPLOAD_TIMEOUT_MS };
-/** Tells the relay which variant to build at upload (block/buzz
- * docs/media-handling.md, "Upload usage"). */
-const UPLOAD_USAGES = ["emoji", "attachment", "avatar"];
 export class UploadError extends Error {
   constructor(code, status = 400) {
     super(`Attachment upload: ${code}`);

@@ -14,8 +14,9 @@ import {
   relayRejection,
   UPLOAD_MAX_BYTES,
   UPLOAD_TIMEOUT_MS,
+  type UploadUsage,
 } from "./attachment-limits.ts";
-export { UPLOAD_MAX_BYTES, UPLOAD_TIMEOUT_MS };
+export { UPLOAD_MAX_BYTES, UPLOAD_TIMEOUT_MS, type UploadUsage };
 export type UploadedAttachment = Readonly<{
   name: string;
   url: string;
@@ -44,9 +45,6 @@ export function isUploadedAttachment(a: unknown): a is UploadedAttachment {
 }
 /** Bytes of the transferred file handed to the connection so far. */
 export type UploadProgress = (sent: number, total: number) => void;
-/** How an uploaded image will be shown. The relay builds the variant that use
- * reads; without it, the relay guesses. */
-export type UploadUsage = "emoji" | "attachment" | "avatar";
 export type AttachmentUpload = (
   file: File,
   signal: AbortSignal,
