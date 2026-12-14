@@ -45,6 +45,7 @@ function copyFor(action: ChannelLifecycleAction, noun: LifecycleNoun) {
     return {
       pending: "Hiding conversation…",
       done: "Conversation hidden",
+      requested: "Hide requested",
       title: "Hide conversation",
       detail:
         "Hide this conversation from your sidebar only. Messages and membership are kept; other participants are not removed.",
@@ -59,6 +60,7 @@ function copyFor(action: ChannelLifecycleAction, noun: LifecycleNoun) {
   return {
     pending: `${verb[1]} ${noun}…`,
     done: `${Noun} ${verb[2]}`,
+    requested: `${verb[0]} requested`,
     title: `${verb[0]} ${noun}`,
     detail: details[noun][action],
   };
@@ -83,6 +85,7 @@ export function ChannelLifecycleDialog({
   lifecycle,
   close,
   completed,
+  requested,
   onSubmit,
   failed,
   finalFocus,
@@ -98,6 +101,9 @@ export function ChannelLifecycleDialog({
   lifecycle: ChannelLifecycleCapability;
   close(): void;
   completed(): void;
+  /** The relay stored a leave for the channel's membership authority to
+   * decide: nothing changed yet. Defaults to `close`. */
+  requested?(): void;
   onSubmit?(): void;
   finalFocus?: DialogProps["finalFocus"];
   /** `unconfirmed`: the relay may have applied it anyway
@@ -112,9 +118,13 @@ export function ChannelLifecycleDialog({
   /** Unknown keeps the private-channel caveat when leaving. */
   visibility?: "public" | "private" | undefined;
 }) {
-  const callbacks = useRef({ completed, failed });
+  const callbacks = useRef({
+    completed,
+    failed,
+    requested: requested ?? close,
+  });
   useLayoutEffect(() => {
-    callbacks.current = { completed, failed };
+    callbacks.current = { completed, failed, requested: requested ?? close };
   });
   const cancel = useRef<HTMLButtonElement>(null);
   const confirm = useRef<HTMLButtonElement>(null);
@@ -181,8 +191,11 @@ export function ChannelLifecycleDialog({
     setError("");
     setPausedUntil(undefined);
     try {
-      await lifecycle.run(action, channelId, controller.signal);
-      if (!controller.signal.aborted) {
+      const outcome = await lifecycle.run(action, channelId, controller.signal);
+      if (!controller.signal.aborted && outcome === "requested") {
+        notify(`${copy.requested}: ${channelName}`, "success");
+        callbacks.current.requested();
+      } else if (!controller.signal.aborted) {
         notify(
           `${copy.done}: ${channelName}`,
           "success",
