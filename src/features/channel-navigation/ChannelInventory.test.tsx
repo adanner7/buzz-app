@@ -1981,12 +1981,12 @@ it("hides generated legacy rooms while keeping ordinary expiring channels visibl
   render(h.view("alpha"));
   expect(
     await screen.findByRole("button", {
-      name: "Private projectTemporary channel. Cleans up after 1 hour without activity.",
+      name: "Private project",
     }),
   ).toBeVisible();
   expect(
     screen.getAllByRole("button", {
-      name: /^Huddle(?:Temporary channel\. Cleans up after 1 hour without activity\.)?$/,
+      name: "Huddle",
     }),
   ).toHaveLength(4);
   expect(screen.queryByRole("button", { name: /^huddle-33333333/ })).toBeNull();

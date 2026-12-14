@@ -5,7 +5,9 @@ import {
   memo,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useState,
   useSyncExternalStore,
   type ComponentType,
   type ReactElement,
@@ -27,7 +29,8 @@ import {
 } from "../../shared/design-system/icons/index";
 import { channelIcon } from "../../features/channels/channel-icon";
 import { ChannelActivityPopover } from "./ChannelActivityPopover";
-import { channelDurationLabel } from "./ChannelDurationField";
+import { Tooltip } from "../../shared/design-system/ui/Tooltip";
+import { archiveCountdown, archiveDeadline } from "./archive-countdown";
 import { ChatSharedMark, soloSharedMarkId } from "./ChatSharedMark";
 import { ChannelSidebarRow } from "./ChannelSidebarRow";
 import { ChannelSidebarTile } from "./ChannelSidebarTile";
@@ -404,7 +407,7 @@ function ChannelSidebarItemCore({
             />
           </span>
           {channel.ttlSeconds !== undefined && agents.length === 0 && (
-            <TemporaryMarker ttlSeconds={channel.ttlSeconds} />
+            <TemporaryMarker session={session} channel={channel} />
           )}
         </>
       }
@@ -569,18 +572,53 @@ function ContributedChannelRow({
   );
 }
 
-/** Quiet lifetime metadata; the working badge takes the trailing slot while agents work. */
-function TemporaryMarker({ ttlSeconds }: { ttlSeconds: number }) {
-  const label = `Temporary channel. Cleans up after ${channelDurationLabel(ttlSeconds)} without activity.`;
+/** Quiet warning that cleanup is near; the working badge takes the trailing
+ * slot while agents work. Shows on its own when the warning window opens, and
+ * reads the clock again when its hint opens, so the countdown needs no tick. */
+function TemporaryMarker({
+  session,
+  channel,
+}: {
+  session: RelaySession;
+  channel: ChannelSummary;
+}) {
+  const deadline = archiveDeadline(
+    useLiveChannelSummary(session.channels, channel),
+  );
+  const [checked, check] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `checked` re-reads the clock.
+  const countdown = useMemo(
+    () =>
+      deadline === undefined
+        ? undefined
+        : archiveCountdown(deadline, Date.now()),
+    [deadline, checked],
+  );
+  const showsAt = countdown?.visible === false ? countdown.showsAt : undefined;
+  useEffect(() => {
+    if (showsAt === undefined) return;
+    const timer = setTimeout(
+      () => check((n) => n + 1),
+      Math.min(Math.max(0, showsAt - Date.now()), 2_147_483_647),
+    );
+    return () => clearTimeout(timer);
+  }, [showsAt]);
+  if (!countdown?.visible) return null;
   return (
-    <span
-      className={styles.temporaryMarker}
-      data-channel-temporary=""
-      role="img"
-      aria-label={label}
-      title={label}
+    <Tooltip
+      content={countdown.label}
+      onOpenChange={(open) => {
+        if (open) check((n) => n + 1);
+      }}
     >
-      <ClockIcon size={16} />
-    </span>
+      <span
+        className={styles.temporaryMarker}
+        data-channel-temporary=""
+        role="img"
+        aria-label={countdown.label}
+      >
+        <ClockIcon size={16} />
+      </span>
+    </Tooltip>
   );
 }

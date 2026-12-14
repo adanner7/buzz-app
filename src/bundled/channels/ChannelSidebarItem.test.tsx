@@ -50,8 +50,20 @@ function owner(profiles = new Map<string, Profile>()) {
     items: [],
     freshness: "unknown",
   };
+  const channelListeners = new Set<() => void>();
+  let channelList = {
+    status: "ready",
+    channels: [] as readonly ChannelSummary[],
+  };
   const session = {
-    channels: { prepare: vi.fn() },
+    channels: {
+      prepare: vi.fn(),
+      list: () => channelList,
+      subscribeList: (listener: () => void) => {
+        channelListeners.add(listener);
+        return () => channelListeners.delete(listener);
+      },
+    },
     sidebarPreferences: {
       snapshot: () => ({ data: { muted } }),
       subscribe: (listener: () => void) => {
@@ -119,6 +131,10 @@ function owner(profiles = new Map<string, Profile>()) {
     manual() {
       snapshot = { ...snapshot, manual: "local-only" };
       for (const listener of listeners) listener();
+    },
+    channels(channels: readonly ChannelSummary[]) {
+      channelList = { ...channelList, channels };
+      for (const listener of channelListeners) listener();
     },
     unread(count: number, attentionCount = 0, row?: UnreadSnapshot["row"]) {
       snapshot = {
@@ -591,32 +607,52 @@ it("shows what the row has not seen, while the channel stays unread", () => {
   expect(row()).not.toHaveAttribute("data-ordinary");
 });
 
-it("marks a temporary channel with its lifetime and yields the slot to working agents", () => {
-  const state = owner();
-  const temporary: ChannelSummary = {
-    id: "alpha",
-    name: "Alpha",
-    channelType: "stream",
-    ttlSeconds: 604800,
-  };
-  const view = render(
-    <ChannelSidebarItem {...itemProps(state.session, false, temporary)} />,
-  );
-  const label = "Temporary channel. Cleans up after 7 days without activity.";
-  const marker = screen.getByRole("img", { name: label });
-  expect(marker).toHaveAttribute("title", label);
-  // Metadata inside the select surface, not a separate control.
-  expect(marker.closest("button")).toHaveAttribute("data-channel-id", "alpha");
-  act(() => state.inbox([{ unreadCount: 1 }]));
-  expect(document.querySelector("[data-channel-needs-you]")).not.toBeNull();
-  expect(screen.getByRole("img", { name: label })).toBeInTheDocument();
-  view.rerender(
-    <ChannelSidebarItem {...itemProps(state.session, true, temporary)} />,
-  );
-  expect(document.querySelector("[data-channel-working]")).not.toBeNull();
-  expect(document.querySelector("[data-channel-temporary]")).toBeNull();
-  view.rerender(<ChannelSidebarItem {...itemProps(state.session, false)} />);
-  expect(document.querySelector("[data-channel-temporary]")).toBeNull();
+it("shows a temporary channel's clock once cleanup is three days away and yields it to working agents", () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const lastActivityAt = 1_800_000_000;
+    vi.setSystemTime(lastActivityAt * 1000);
+    const state = owner();
+    const temporary: ChannelSummary = {
+      id: "alpha",
+      name: "Alpha",
+      channelType: "stream",
+      ttlSeconds: 7 * 86_400,
+      createdAt: lastActivityAt - 86_400,
+      lastActivityAt,
+      activityKnown: true,
+    };
+    const view = render(
+      <ChannelSidebarItem {...itemProps(state.session, false, temporary)} />,
+    );
+    expect(document.querySelector("[data-channel-temporary]")).toBeNull();
+    // The window opens without a reload or new activity.
+    act(() => vi.advanceTimersByTime(4 * 86_400_000));
+    const marker = screen.getByRole("img", { name: "Archives in 3 days" });
+    // Metadata inside the select surface, not a separate control.
+    expect(marker.closest("button")).toHaveAttribute(
+      "data-channel-id",
+      "alpha",
+    );
+    view.rerender(
+      <ChannelSidebarItem {...itemProps(state.session, true, temporary)} />,
+    );
+    expect(document.querySelector("[data-channel-working]")).not.toBeNull();
+    expect(document.querySelector("[data-channel-temporary]")).toBeNull();
+    view.rerender(
+      <ChannelSidebarItem {...itemProps(state.session, false, temporary)} />,
+    );
+    expect(document.querySelector("[data-channel-temporary]")).not.toBeNull();
+    // New activity restarts the lifetime, so the clock goes away.
+    act(() =>
+      state.channels([
+        { ...temporary, lastActivityAt: lastActivityAt + 4 * 86_400 },
+      ]),
+    );
+    expect(document.querySelector("[data-channel-temporary]")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("re-renders a working row for its agents' profiles, not every profile", () => {
