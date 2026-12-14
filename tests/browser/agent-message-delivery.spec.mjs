@@ -284,19 +284,22 @@ test("commits while the relay is held and replays the same caller-signed post af
       eventId: attempts[0].id,
       wakeStatus: "pending",
     });
-    await expect(
-      restored.evaluate(() =>
-        globalThis.deliveryTest.wake("post", "delivered"),
+    const contender = await context.newPage();
+    await openDelivery(contender, sourceOrigin, false);
+    const windows = [restored, contender];
+    const outcomes = await Promise.all(
+      windows.map((tab) =>
+        tab.evaluate(() => globalThis.deliveryTest.wake("post", "delivered")),
       ),
-    ).resolves.toEqual({ status: "delivered" });
-    await expect(
-      restored.evaluate(() =>
-        globalThis.deliveryTest.wake("post", "delivered"),
-      ),
-    ).resolves.toEqual({ status: "delivered" });
-    expect(await restored.evaluate(() => globalThis.deliveryTest.wakes())).toBe(
-      1,
     );
+    expect(outcomes).toContainEqual({ status: "delivered" });
+    expect(
+      await restored.evaluate(() => globalThis.deliveryTest.status("post")),
+    ).toMatchObject({ status: "confirmed", wakeStatus: "delivered" });
+    const wakes = await Promise.all(
+      windows.map((tab) => tab.evaluate(() => globalThis.deliveryTest.wakes())),
+    );
+    expect(wakes.sort()).toEqual([0, 1]);
   } finally {
     releaseHeld();
   }
