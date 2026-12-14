@@ -89,6 +89,7 @@ import { RESUMED_PROMPT } from "../../buzz-mcp/prompt";
 import { standalonePrompt } from "../goose/runtime";
 import { readAuthorNames } from "../../features/agent-harness/author-names";
 import {
+  type AgentReads,
   ownerReads,
   readyAgentReads,
   workflowMarked,
@@ -274,7 +275,17 @@ export class AcpRuntime {
     private readonly storage: Storage = globalThis.localStorage,
     /** Agent storage, where what each session started with is kept. */
     private readonly agentStore: AgentStore = localStore(storage),
+    /** The reads of an agent connected as itself, where it has them. */
+    private readonly conversationReads?: (
+      key: AgentKey,
+    ) => AgentReads | undefined,
   ) {}
+  private reads(key: AgentKey) {
+    return (
+      this.conversationReads?.(key) ??
+      ownerReads(this.relay(key), pubkeyOf(key))
+    );
+  }
 
   private get spawn(): Spawn {
     const spawn = this.host.spawn?.bind(this.host);
@@ -481,8 +492,10 @@ export class AcpRuntime {
             agent,
             signal,
             channelId ?? trigger.event.tags.find((tag) => tag[0] === "h")?.[1],
+            undefined,
+            () => this.reads(agent.key),
           )
-        : ownerReads(this.relay(agent.key), agent.pubkey);
+        : this.reads(agent.key);
       if (ready) {
         signal.throwIfAborted();
         if (current && !current()) return ignored?.();
@@ -515,6 +528,7 @@ export class AcpRuntime {
       signal,
       channel,
       "This turn",
+      () => this.reads(agent.key),
     );
     signal.throwIfAborted();
     if (current && !current()) return ignored?.();
@@ -920,7 +934,7 @@ export class AcpRuntime {
     const unseen = candidates.filter(
       (item) => owed.includes(item.id) || recent.has(item),
     );
-    const reads = ownerReads(this.relay(self), pubkeyOf(self));
+    const reads = this.reads(self);
     const signingAuthority = reads?.workflowAuthority();
     const [names, project] = await Promise.all([
       readAuthorNames(
@@ -1237,8 +1251,7 @@ export class AcpRuntime {
           sessionId,
           signal,
           threadOf: (prefix) => root ?? threadIn(prefix),
-          name: (pubkey) =>
-            ownerReads(this.relay(agent), pubkeyOf(agent))?.name(pubkey),
+          name: (pubkey) => this.reads(agent)?.name(pubkey),
         });
       } catch (error) {
         signal.throwIfAborted();
@@ -1269,11 +1282,11 @@ export class AcpRuntime {
     );
   }
 
-  /** The agent's memory, or only entry `slug`, read back through the owner's
-   * session: it is encrypted to the owner, so no agent key is needed. */
+  /** The agent's memory, or only entry `slug`, read back through its reads:
+   * the owner's session, or its own where it is connected as itself. */
   private memories(agent: AgentKey, slug?: string): Promise<Memories> {
     const pubkey = pubkeyOf(agent);
-    const reads = ownerReads(this.relay(agent), pubkey);
+    const reads = this.reads(agent);
     if (!reads) return Promise.reject(new Error("Buzz is not connected"));
     return this.memoryReads.read(
       reads,
@@ -1286,7 +1299,7 @@ export class AcpRuntime {
    * shared with later callers. */
   private forgetMemories(agent: AgentKey) {
     const pubkey = pubkeyOf(agent);
-    const reads = ownerReads(this.relay(agent), pubkey);
+    const reads = this.reads(agent);
     if (reads) this.memoryReads.forget(reads.connection, pubkey);
   }
 }

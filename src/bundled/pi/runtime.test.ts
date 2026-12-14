@@ -3914,7 +3914,11 @@ function relayFixture() {
     };
   };
   const listeners = new Set<() => void>();
-  let snapshot: { status: string; session: ReturnType<typeof session> } = {
+  let snapshot: {
+    status: string;
+    session: ReturnType<typeof session>;
+    viewer?: string;
+  } = {
     status: "connecting",
     session: session(),
   };
@@ -3942,7 +3946,7 @@ function relayFixture() {
     followed: () => listeners.size > 0,
     /** The relay is ready with a new session. */
     connect() {
-      snapshot = { status: "ready", session: session() };
+      snapshot = { status: "ready", session: session(), viewer: alice };
       for (const listener of listeners) listener();
     },
     /** The relay's state changed without replacing its session. */

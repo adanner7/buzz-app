@@ -1276,6 +1276,17 @@ export class AgentsService extends Service implements Agents {
       ownerHidden: (agent, event) => {
         const channel = event.tags.find((tag) => tag[0] === "h")?.[1];
         const channels = this.connectionOf(agent)?.session.channels;
+        // On its own session the agent reads its DMs itself, and its list
+        // has them, so only the confirmed roster shows the owner's absence.
+        if (this.own?.has(agent.key)) {
+          const summary = this.channelOf(agent, event);
+          return (
+            summary?.channelType === "dm" &&
+            !summary.cached &&
+            !!summary.members &&
+            !hasMember(summary.members, agent.owner)
+          );
+        }
         return (
           !!channel &&
           !!this.inbox(agent.key)?.channel(channel) &&
@@ -8115,6 +8126,9 @@ export class AgentsService extends Service implements Agents {
     };
     own.set(agent.key, entry);
     this.update();
+    // Its listener starts connected, so no reconnect refreshes what a replaced
+    // session may have missed.
+    void this.coreMemory.refresh(agent.key);
     return entry.stop;
   }
   /** Tells gateway routing each local membership and the community ID its

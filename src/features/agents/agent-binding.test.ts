@@ -10,12 +10,14 @@ import {
   channel,
   event,
   fakeRelay,
+  other,
   plaza,
   sibling,
   viewer,
 } from "./service-testing";
 import { flatChannel, soloChat } from "./solo-chat";
 import type { RelayData } from "../relay/service";
+import type { RelayEvent } from "../relay/events";
 
 const origin = "https://relay.example.test";
 const agents = [bot, sibling].map((pubkey, index) => ({
@@ -228,4 +230,136 @@ it("says the owner can read a channel only through the owner's session", async (
   const reads = service.conversationReads(bot);
   expect(reads?.channelLabel(channel)).toBeDefined();
   expect(reads?.ownerReadable(channel)).toBe(false);
+});
+
+it("answers a member's mention in a group DM its owner isn't in, on its own connection", async () => {
+  const f = await setup({
+    identities: agents.slice(0, 1).map((a) => ({ ...a })),
+  });
+  await vi.waitFor(() => expect(f.service.snapshot().running).toHaveLength(1));
+  const mine = own(bot);
+  const hidden = "agent-only-dm";
+  const { channels } = mine.session;
+  Object.assign(mine.session, {
+    channels: {
+      ...channels,
+      list: () => ({
+        status: "ready",
+        channels: [
+          ...channels.list().channels,
+          { id: hidden, channelType: "dm", members: [bot, other, sibling] },
+        ],
+      }),
+    },
+  });
+  f.service.connectAgent({ key: bot, owner: viewer, pubkey: bot }, mine);
+  mine.fake.emit({
+    events: [
+      event("asked", {
+        pubkey: other,
+        tags: [
+          ["h", hidden],
+          ["p", bot],
+        ],
+      }),
+    ],
+  });
+  await vi.waitFor(() => expect(f.run).toHaveBeenCalledTimes(1));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(f.run).toHaveBeenCalledTimes(1);
+  expect(f.run.mock.calls[0]?.[0].trigger?.type).toBe("mention");
+});
+
+it("clears an agent's activity on its own connection when it is removed", async () => {
+  const f = await setup({
+    identities: agents.slice(0, 1).map((a) => ({ ...a })),
+  });
+  await vi.waitFor(() => expect(f.service.snapshot().running).toHaveLength(1));
+  const mine = own(bot);
+  f.service.connectAgent({ key: bot, owner: viewer, pubkey: bot }, mine);
+  f.run.mockImplementationOnce((delivery) =>
+    delivery.workingUntil(Promise.resolve({ ok: false, error: "Failed" })),
+  );
+  mine.fake.emit(mention("failed"));
+  await vi.waitFor(() =>
+    expect(f.activity.reader.work()[0]).toMatchObject({
+      scope: mine.scope,
+      state: "error",
+    }),
+  );
+  // Its runner is retired once the Delete is saved, whether or not the
+  // fake relay then lets it leave its channels.
+  await f.service.remove(bot).catch(() => {});
+  expect(f.activity.reader.work()).toEqual([]);
+});
+
+it("refreshes an agent's memory when its connection is replaced", async () => {
+  const { service } = await setup({
+    identities: agents.slice(0, 1).map((a) => ({ ...a })),
+  });
+  await vi.waitFor(() => expect(service.snapshot().running).toHaveLength(1));
+  const agent = { key: bot, owner: viewer, pubkey: bot };
+  service.connectAgent(agent, {
+    ...own(bot),
+    memoryListing: async () => listing("old"),
+  });
+  await expect(service.core(bot)).resolves.toBe("old");
+  service.connectAgent(agent, {
+    ...own(bot),
+    memoryListing: async () => listing("new"),
+  });
+  await vi.waitFor(() => expect(service.core(bot)).resolves.toBe("new"));
+});
+
+it("hears Stop from another device on the agent's own connection", async () => {
+  const decodeControl = vi.fn(async () => ({
+    agent: bot,
+    request: { type: "cancel_turn", channelId: channel, requestId: "stop" },
+  }));
+  const answerControl = vi.fn(async () => {});
+  const f = await setup({
+    identities: agents.slice(0, 1).map((a) => ({ ...a })),
+    extend: ({ native }) =>
+      Object.assign(native, { decodeControl, answerControl }),
+  });
+  await vi.waitFor(() => expect(f.service.snapshot().running).toHaveLength(1));
+  const mine = own(bot);
+  let frame = (_event: RelayEvent) => {};
+  const unsubscribe = vi.fn();
+  const controlAgents = vi.fn(
+    (_pubkeys: readonly string[], listener: (event: RelayEvent) => void) => {
+      frame = listener;
+      return unsubscribe;
+    },
+  );
+  Object.assign(mine.session, { controlAgents });
+  const stop = vi.fn(async () => {});
+  f.run.mockImplementationOnce((delivery) => {
+    delivery.interruptible?.(stop);
+    return delivery.workingUntil(new Promise(() => {}));
+  });
+  const disconnect = f.service.connectAgent(
+    { key: bot, owner: viewer, pubkey: bot },
+    mine,
+  );
+  mine.fake.emit(mention("active"));
+  await vi.waitFor(() =>
+    expect(f.activity.reader.work()[0]).toMatchObject({
+      scope: mine.scope,
+      stoppable: true,
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(controlAgents).toHaveBeenCalledWith([bot], expect.any(Function)),
+  );
+  frame(event("stop", { pubkey: viewer, tags: [["p", bot]] }));
+  await vi.waitFor(() =>
+    expect(answerControl).toHaveBeenCalledWith(
+      expect.objectContaining({ pubkey: bot }),
+      expect.objectContaining({ status: "sent" }),
+    ),
+  );
+  expect(stop).toHaveBeenCalled();
+  disconnect();
+  expect(unsubscribe).toHaveBeenCalled();
 });
