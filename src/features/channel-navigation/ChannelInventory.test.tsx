@@ -1753,8 +1753,64 @@ it("files a chat from Move to in sidebar order, with Favorites as its own place"
       within(menu).getByRole("menuitem", { name: "Remove from Favorites" }),
     );
     await waitFor(() => expect(saved.starred).toEqual([]));
-    // Leaving Favorites clears the placement, so the chat goes home.
-    expect(saved.assignments).toEqual({});
+    // Leaving Favorites returns the chat to the workspace it came from.
+    expect(saved.assignments).toEqual({ beta: "zulu-ws" });
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-sidebar-section="group:zulu-ws"]'),
+      ).toContainElement(screen.getByRole("button", { name: "beta" })),
+    );
+  } finally {
+    preferences.dispose();
+  }
+});
+
+it("sends a favorite home from Remove from Favorites when its workspace is gone", async () => {
+  let saved: SidebarPreferences = {
+    sections: [{ id: "work", name: "Work", order: 0 }],
+    assignments: { beta: "deleted" },
+    starred: ["beta"],
+    muted: [],
+  };
+  const write = vi.fn(async () => ({
+    sections: saved.sections,
+    assignments: {},
+  }));
+  const star = vi.fn(
+    async ({ channelId, starred }: { channelId: string; starred: boolean }) => {
+      const others = saved.starred.filter((id) => id !== channelId);
+      saved = { ...saved, starred: starred ? [...others, channelId] : others };
+      return saved.starred;
+    },
+  );
+  const preferences = createSidebarPreferencesStore({
+    read: async () => saved,
+    available: true,
+    write,
+    writeStar: star,
+  });
+  await preferences.queries.ensure();
+  const h = fixture(preferences.queries);
+  const user = userEvent.setup();
+  try {
+    render(h.view("alpha"));
+    fireEvent.keyDown(await screen.findByRole("button", { name: "beta" }), {
+      key: "ContextMenu",
+    });
+    await user.hover(await screen.findByRole("menuitem", { name: "Move to" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Remove from Favorites" }),
+    );
+    await waitFor(() => expect(saved.starred).toEqual([]));
+    expect(write).not.toHaveBeenCalledWith(
+      expect.objectContaining({ sectionId: expect.anything() }),
+      expect.anything(),
+    );
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-sidebar-section="starred"]'),
+      ).not.toContainElement(screen.queryByRole("button", { name: "beta" })),
+    );
   } finally {
     preferences.dispose();
   }

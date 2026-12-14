@@ -63,13 +63,18 @@ export function MoveToSubmenu({
     return group ? [group] : [];
   });
   const starred = !!data?.starred.includes(channelId);
-  // The menu describes where the chat visibly is: a favorite shows in
-  // Favorites, so no workspace is current and picking any one moves it there.
-  const current = starred
-    ? undefined
-    : workspaces.find((group) => group.id === data?.assignments?.[channelId]);
   const placementWritable =
     preferences.writable && preferences.starWritable && !!data;
+  // The menu describes where the chat visibly is: a favorite shows in
+  // Favorites, so no workspace is current and picking any one moves it there.
+  const assigned = workspaces.find(
+    (group) => group.id === data?.assignments?.[channelId],
+  );
+  const current = starred ? undefined : assigned;
+  // Unstarring alone clears the saved workspace, so a favorite that has one
+  // leaves Favorites through the same move as picking that workspace. While
+  // placement is read-only (a pending migration), unstar keeps it instead.
+  const returning = starred && placementWritable ? assigned : undefined;
   return (
     <MenuSubmenu>
       <MenuSubmenuTrigger>
@@ -134,8 +139,18 @@ export function MoveToSubmenu({
         {(starred || current) && (
           <MenuItem
             closeOnClick={closeOnClick}
-            disabled={starred ? !preferences.starWritable : !placementWritable}
-            onClick={() => (starred ? onStar(false) : onAssign())}
+            disabled={
+              starred && !returning
+                ? !preferences.starWritable
+                : !placementWritable
+            }
+            onClick={() =>
+              returning
+                ? onAssign(returning.id)
+                : starred
+                  ? onStar(false)
+                  : onAssign()
+            }
           >
             <MenuIcon>
               <MinusIcon size={14} />
