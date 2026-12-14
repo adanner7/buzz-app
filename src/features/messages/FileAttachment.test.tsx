@@ -20,7 +20,6 @@ import { FileAttachment, formatFileSize } from "./FileAttachment";
 import { writeClipboardText } from "../../shared/clipboard";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 
-vi.mock("../../shared/clipboard", () => ({ writeClipboardText: vi.fn() }));
 vi.mock("./native-download", () => ({
   downloadNativeMedia: vi.fn(),
   openSavedDownload: vi.fn(),
@@ -28,9 +27,21 @@ vi.mock("./native-download", () => ({
   subscribeSavedDownloads: vi.fn(),
 }));
 
+// The clipboard helper is real, so its copies count as the toolbar's do.
+const writeText = vi.fn<(text: string) => Promise<void>>();
+
 const proxySource = "/api/relay/media?url=https%3A%2F%2Ffixture.test%2Ffile";
 
+function stubClipboard() {
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText },
+    configurable: true,
+  });
+}
+
 beforeEach(() => {
+  stubClipboard();
+  writeText.mockResolvedValue(undefined);
   vi.mocked(savedDownloadStatus).mockResolvedValue(false);
   vi.mocked(subscribeSavedDownloads).mockReturnValue(() => {});
 });
@@ -170,7 +181,6 @@ const nativeSource = `buzz-media://localhost/${encodeURIComponent(`https://relay
 
 it("keeps preview, a plugin's action and native download as separate keyboard actions", async () => {
   vi.mocked(downloadNativeMedia).mockClear().mockResolvedValue(undefined);
-  vi.mocked(writeClipboardText).mockResolvedValue(undefined);
   const preview = vi.fn();
   const copy = vi.fn(async () => "# Report");
   render(
@@ -189,6 +199,8 @@ it("keeps preview, a plugin's action and native download as separate keyboard ac
     />,
   );
   const user = userEvent.setup();
+  // user-event installs its own clipboard.
+  stubClipboard();
   await user.tab();
   expect(
     screen.getByRole("button", { name: "Preview report.pdf" }),
@@ -200,9 +212,7 @@ it("keeps preview, a plugin's action and native download as separate keyboard ac
   expect(screen.getByRole("button", { name: "Copy text" })).toHaveFocus();
   await user.keyboard("{Enter}");
   // The host writes the renderer's text and confirms it, keeping the name.
-  await waitFor(() =>
-    expect(writeClipboardText).toHaveBeenCalledWith("# Report"),
-  );
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("# Report"));
   expect(await screen.findByText("Copied")).toHaveAttribute("role", "status");
   expect(screen.getByRole("button", { name: "Copy text" })).toHaveFocus();
   expect(preview).toHaveBeenCalledOnce();
@@ -245,13 +255,12 @@ it.each([
     );
     await userEvent.click(screen.getByRole("button", { name: "Copy text" }));
     expect(await screen.findByText("Couldn’t copy. Try again.")).toBeVisible();
-    expect(writeClipboardText).not.toHaveBeenCalled();
+    expect(writeText).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Copy text" })).toBeEnabled();
   },
 );
 
 it("writes a synchronous copy during the click, before anything is awaited", () => {
-  vi.mocked(writeClipboardText).mockResolvedValue(undefined);
   render(
     <FileAttachment
       attachment={notesAttachment}
@@ -262,12 +271,11 @@ it("writes a synchronous copy during the click, before anything is awaited", () 
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
-  expect(writeClipboardText).toHaveBeenCalledExactlyOnceWith("# Notes");
+  expect(writeText).toHaveBeenCalledExactlyOnceWith("# Notes");
 });
 
 it("holds the card's buttons and refuses presses from a copy's start until its check reverts", async () => {
   vi.useFakeTimers();
-  vi.mocked(writeClipboardText).mockResolvedValue(undefined);
   let finish: (text: string) => void = () => {};
   render(
     <FileAttachment
@@ -298,8 +306,12 @@ it("holds the card's buttons and refuses presses from a copy's start until its c
   expect(button).not.toHaveAttribute("aria-disabled", "true");
 });
 
-it("drops a slow copy once its card is gone and another file was copied", async () => {
-  vi.mocked(writeClipboardText).mockResolvedValue(undefined);
+it.each([
+  ["another card's copy", ["beta"]],
+  ["a link copied elsewhere", ["link"]],
+  ["a selection copied from the page", []],
+  ["its own card leaving", []],
+])("drops a slow copy after %s", async (interruption, written) => {
   let finishAlpha: (text: string) => void = () => {};
   const card = (name: string, copy: () => Promise<string>) => (
     <FileAttachment
@@ -318,15 +330,21 @@ it("drops a slow copy once its card is gone and another file was copied", async 
     { wrapper: ToastProvider },
   );
   fireEvent.click(screen.getByRole("button", { name: "Copy alpha.md" }));
-  alpha.unmount();
-  render(
-    card("beta.md", async () => "beta"),
-    { wrapper: ToastProvider },
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Copy beta.md" }));
-  expect(await screen.findByText("Copied")).toBeInTheDocument();
+  if (interruption === "its own card leaving") alpha.unmount();
+  else if (interruption === "a selection copied from the page")
+    fireEvent.copy(document.body);
+  else if (interruption === "a link copied elsewhere")
+    await writeClipboardText("link");
+  else {
+    render(
+      card("beta.md", async () => "beta"),
+      { wrapper: ToastProvider },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Copy beta.md" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("beta"));
+  }
   await act(async () => finishAlpha("alpha"));
-  expect(vi.mocked(writeClipboardText).mock.calls).toEqual([["beta"]]);
+  expect(writeText.mock.calls).toEqual(written.map((text) => [text]));
   expect(screen.queryByText("Couldn’t copy. Try again.")).toBeNull();
 });
 

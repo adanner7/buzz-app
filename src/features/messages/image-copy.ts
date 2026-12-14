@@ -1,3 +1,5 @@
+import { noteClipboardWrite } from "../../shared/clipboard";
+
 export function supportsImageCopy(): boolean {
   return (
     typeof ClipboardItem !== "undefined" &&
@@ -32,6 +34,7 @@ export function copyImageToClipboard(image: HTMLImageElement): Promise<void> {
   const item = new ClipboardItem({ "image/png": png });
   // WebKit requires clipboard.write to happen inside the user gesture; awaiting
   // canvas encoding first breaks that gesture even though Chromium/jsdom pass.
+  noteClipboardWrite();
   const write = navigator.clipboard.write([item]);
   return Promise.all([write, png]).then(() => undefined);
 }

@@ -1,7 +1,11 @@
 import type { FileCardAction, FileCardProps } from "../conversation/contracts";
 import { ContributionBoundary } from "../conversation/ContributionBoundary";
 import { useCopyFeedback } from "../../shared/CopyFeedback";
-import { writeClipboardText } from "../../shared/clipboard";
+import {
+  isLatestClipboardWrite,
+  noteClipboardWrite,
+  writeClipboardText,
+} from "../../shared/clipboard";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import {
   IconButton,
@@ -305,10 +309,6 @@ export function FileAttachment({
   );
 }
 
-// Counts copies started by any card's renderer button, so a slow one can tell
-// a newer copy has begun elsewhere.
-let latestActionCopy = 0;
-
 /** A renderer's button on a preview card. The host writes and confirms a
  * copy itself, so every file card confirms it the same way. */
 function ExtraAction({ action }: { action: FileCardAction }) {
@@ -324,10 +324,11 @@ function ExtraAction({ action }: { action: FileCardAction }) {
   const text = action.copy;
   const copyText = text
     ? () => {
-        // A slow copy must not land after the card is gone or a newer copy
+        // A slow copy must not land after the card is gone or any newer copy
         // began: the clipboard would hold text the user no longer asked for.
-        const request = ++latestActionCopy;
-        const current = () => mounted.current && request === latestActionCopy;
+        const request = noteClipboardWrite();
+        const current = () =>
+          mounted.current && isLatestClipboardWrite(request);
         void copy(() => writeActionText(text, current)).then((result) => {
           if (result === "failed" && current())
             notify("Couldn’t copy. Try again.", "error");

@@ -1,10 +1,33 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
+let clipboardWrites = 0;
+
+/** Marks that a copy is starting and returns its place in line. Every write
+ * here and every `copy` or `cut` event counts, so a copy that finishes late
+ * can check `isLatestClipboardWrite` and drop itself instead of replacing what
+ * the user copied since. A write made through a path outside this file calls
+ * it too. */
+export function noteClipboardWrite(): number {
+  return ++clipboardWrites;
+}
+
+/** True while no other copy has started since `token` was handed out. */
+export function isLatestClipboardWrite(token: number): boolean {
+  return token === clipboardWrites;
+}
+
+// Capture, so a handler that stops the event or sets the data itself still counts.
+if (typeof window !== "undefined") {
+  for (const type of ["copy", "cut"])
+    window.addEventListener(type, noteClipboardWrite, true);
+}
+
 /** Copies plain text. The macOS app has the host write it: WebKit rejects a
  * `navigator.clipboard` write without transient user activation, and every
  * host script evaluation (how Tauri delivers events and channel messages)
  * clears that activation, so a click racing host traffic would fail to copy. */
 export function writeClipboardText(text: string): Promise<void> {
+  noteClipboardWrite();
   return isTauri() && /Mac/.test(navigator.platform)
     ? invoke("clipboard_write_text", { text })
     : navigator.clipboard.writeText(text);
@@ -18,6 +41,7 @@ export function writeClipboardRichText(
   html: string,
   options?: { fallbackToPlainText?: boolean },
 ): Promise<void> {
+  noteClipboardWrite();
   if (isTauri()) return invoke("clipboard_write_text", { text, html });
   if (
     typeof ClipboardItem === "undefined" ||
@@ -42,6 +66,7 @@ export const SECRET_CLIPBOARD_SECONDS = 60;
  * clears the clipboard after `SECRET_CLIPBOARD_SECONDS` if it still holds it;
  * a browser build can't read the clipboard back, so it only copies. */
 export function writeClipboardSecret(text: string): Promise<void> {
+  noteClipboardWrite();
   return isTauri()
     ? invoke("clipboard_write_text", {
         text,
