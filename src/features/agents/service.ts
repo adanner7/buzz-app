@@ -599,6 +599,8 @@ type OwnConnection = Pick<Binding, "attending" | "controlling"> & {
   scope: string;
   /** When its listener started; a same-scope replacement keeps it. */
   start: number;
+  /** Aborts when the connection closes. */
+  controller: AbortController;
   close: () => void;
   stop: () => void;
 };
@@ -1002,7 +1004,7 @@ export class AgentsService extends Service implements Agents {
    * the binding it reads through. */
   private readonly relayAttention = new Map<
     AgentKey,
-    { relay: RelayAttention; binding: Binding }
+    { relay: RelayAttention; binding: Binding | OwnConnection }
   >();
   /** Agents whose relay attention has shown a complete set in this session. */
   private readonly attentionLive = new Set<AgentKey>();
@@ -6183,7 +6185,7 @@ export class AgentsService extends Service implements Agents {
     pubkey: string,
     signal: AbortSignal,
   ) {
-    const channels = attentionChannels(binding);
+    const channels = attentionChannels(binding.session, binding.viewer);
     if (!channels || !binding.session.channels.findLabeled) return;
     // A relay without NIP-CL holds no system channel, so none to leave.
     if (binding.session.channels.channelIdentity?.() === false) return;
@@ -7545,11 +7547,14 @@ export class AgentsService extends Service implements Agents {
     );
   }
   /** Keeps one relay attention for each live agent whose attention is on the
-   * relay, through its community's binding. */
+   * relay, through the connection that hears it. */
   private reconcileAttention(identities: readonly Member[]) {
-    const wanted = new Map<AgentKey, { identity: Member; binding: Binding }>();
+    const wanted = new Map<
+      AgentKey,
+      { identity: Member; binding: Binding | OwnConnection }
+    >();
     for (const identity of identities) {
-      const binding = this.bindingOf(identity);
+      const binding = this.hearerOf(identity);
       if (
         !identity.deleting &&
         binding &&
@@ -7568,7 +7573,8 @@ export class AgentsService extends Service implements Agents {
     const native = this.native;
     for (const [key, { identity, binding }] of wanted) {
       const { session } = binding;
-      const channels = attentionChannels(binding);
+      // Its channel is its owner's, found from them on either connection.
+      const channels = attentionChannels(session, identity.owner);
       if (this.relayAttention.has(key) || !native || !channels) continue;
       const relay = relayAttention({
         agent: identity.pubkey,
@@ -8124,6 +8130,7 @@ export class AgentsService extends Service implements Agents {
       session: live.session,
       scope: live.scope,
       start,
+      controller: community.controller,
       close,
       stop: () => {
         if (own.get(agent.key) !== entry) return;
@@ -8823,7 +8830,7 @@ export class AgentsService extends Service implements Agents {
   }
   /** The connection that hears `agent`'s watches and Stop: its own, on a
    * host that connects it as itself, or else its community's. */
-  private hearerOf(agent: Agent) {
+  private hearerOf(agent: Pick<Member, "key" | "relay" | "owner">) {
     return this.own ? this.own.get(agent.key) : this.bindingOf(agent);
   }
 
@@ -9226,12 +9233,11 @@ function sameTeam(copy: Team, local: Team) {
   );
 }
 
-/** The NIP-AP channels this session's viewer made: an agent's attention
- * channel is found from its owner, the one who made it (Find). */
-function attentionChannels(binding: Binding) {
-  const { session } = binding;
+/** The NIP-AP channels `owner` made, read through `session`: an agent's
+ * attention channel is found from its owner, the one who made it (Find). */
+function attentionChannels(session: RelaySession, owner: string) {
   if (!session.relayAuthor) return undefined;
-  return createConfigChannels(session, binding.viewer, {
+  return createConfigChannels(session, owner, {
     read:
       session.snapshotRead ??
       (() => Promise.reject(new Error("Relay reads are unavailable"))),

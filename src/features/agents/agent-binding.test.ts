@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
+import { finalizeEvent, generateSecretKey, getPublicKey } from "nostr-tools";
 import { expect, it, vi } from "vitest";
+import type { AttentionValue } from "./attention";
+import { attentionD, revision } from "./attention-relay";
 import type { AgentReads, MemoryListing } from "./reads";
 import { readyAgentReads } from "./reads";
 import { setup } from "./service-setup";
@@ -14,6 +17,8 @@ import {
   viewer,
 } from "./service-testing";
 import { flatChannel, soloChat } from "./solo-chat";
+import type { AgentStore } from "./state";
+import { memoryStorage } from "./test-fakes";
 import type { RelayData } from "../relay/service";
 import type { RelayEvent } from "../relay/events";
 
@@ -415,4 +420,92 @@ it("answers a mention posted while its connection was replaced, once", async () 
   } finally {
     now.mockRestore();
   }
+});
+
+it("loads attention stored on the relay through its own connection, and runs its watches", async () => {
+  const home = "5e1f2a3b-4c5d-4e6f-8a7b-9c0d1e2f3a4b";
+  const storage = memoryStorage() as AgentStore;
+  await storage.set(
+    `buzz.agent.v1:${bot}`,
+    JSON.stringify({
+      pubkey: bot,
+      attention: {},
+      config: { reply: "ok" },
+      attentionStorage: "relay",
+      attentionEnabled: true,
+    }),
+  );
+  const f = await setup({
+    storage,
+    identities: agents.slice(0, 1).map((a) => ({ ...a })),
+  });
+  await vi.waitFor(() => expect(f.service.snapshot().running).toHaveLength(1));
+  const root = "e".repeat(64);
+  f.native.query.mockResolvedValue([event(root, { tags: [["h", channel]] })]);
+  const sign = (slug: string, value: AttentionValue) =>
+    attentionD(home, slug).then(
+      (d) =>
+        finalizeEvent(
+          {
+            created_at: Math.floor(Date.now() / 1000),
+            ...revision({ channel: home, d, slug, op: "create", value }),
+          } as never,
+          generateSecretKey(),
+        ) as RelayEvent,
+    );
+  const records = [
+    await sign("interest/pr", { type: "interest", instructions: "Report" }),
+    await sign("watch/pr", {
+      type: "source",
+      provider: "example/command",
+      enabled: true,
+      interest_id: "pr",
+      channel,
+      root,
+      config: { command: ["check"] },
+    }),
+  ];
+  // Only the agent's own session holds its owner's attention channel.
+  const mine = own(bot);
+  const findLabeled = vi.fn(async () => [
+    {
+      id: home,
+      name: "Attention",
+      channelType: "system",
+      visibility: "private",
+      creator: viewer,
+      labels: ["agent-attention", bot],
+      members: [viewer, bot],
+    },
+  ]);
+  Object.assign(mine.session.channels, { findLabeled });
+  Object.assign(mine.session, {
+    relayAuthor: getPublicKey(generateSecretKey()),
+    snapshotRead: async () => [],
+    artifactSync: true,
+    artifacts: {
+      follow: () => () => {},
+      sync: () => ({
+        snapshot: () => ({ status: "live", events: records }),
+        subscribe: () => () => {},
+        dispose: () => {},
+      }),
+    },
+  });
+  let runs = 0;
+  f.plugin.agents.addAttentionSource({
+    id: "command",
+    run: async () => {
+      runs++;
+    },
+  });
+  f.service.connectAgent({ key: bot, owner: viewer, pubkey: bot }, mine);
+  // Its owner made the channel, so it is found from them, and the watch
+  // stored there runs.
+  await vi.waitFor(() => expect(runs).toBe(1));
+  expect(findLabeled).toHaveBeenCalledWith(
+    expect.objectContaining({ creator: viewer }),
+    expect.anything(),
+  );
+  expect(f.service.find(bot)?.attention["interest/pr"]).toBeDefined();
 });
