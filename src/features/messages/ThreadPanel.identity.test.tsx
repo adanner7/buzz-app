@@ -266,12 +266,17 @@ it("opens matching PluginMarkdown links from a thread's trailing slot with the t
     ["e", root.id, "", "root"],
     ["e", root.id, "", "reply"],
   ]);
+  const subreply = message(author, "a", "Subthread reply", 3, [
+    ["e", root.id, "", "root"],
+    ["e", reply.id, "", "reply"],
+  ]);
   const scope = `https://community.example:${viewer.pubkey}`;
   const wire = scriptedTransport(viewer.pubkey, relay.pubkey, { scope });
   let releaseRead!: () => void;
   const heldRead = new Promise<void>((resolve) => {
     releaseRead = resolve;
   });
+  const threadEvents = [root, reply, subreply];
   const owner = createRelaySession({
     ...wire.transport,
     subscribe() {
@@ -285,9 +290,9 @@ it("opens matching PluginMarkdown links from a thread's trailing slot with the t
         return threadWindowPage(
           { relay, scope, viewer: viewer.pubkey },
           window,
-          [root, reply],
+          threadEvents,
         );
-      return [root, reply].filter((event) =>
+      return threadEvents.filter((event) =>
         filters.some((filter) => matchesEvent(event, filter)),
       );
     },
@@ -333,7 +338,14 @@ it("opens matching PluginMarkdown links from a thread's trailing slot with the t
       open: async () => ({ status: "opened" as const }),
     } as unknown as ConversationHostServices["navigation"],
   };
-  const renderPanel = (threadRootId?: string) => (
+  const renderPanel = (
+    threadRootId?: string,
+    extra?: {
+      subthreadId?: string;
+      sourceThreadId?: string;
+      messageId?: string;
+    },
+  ) => (
     <ConversationHost
       host={host}
       session={owner.session}
@@ -348,7 +360,9 @@ it("opens matching PluginMarkdown links from a thread's trailing slot with the t
           scope={scope}
           channelName="A"
           channelId="a"
-          messageId={reply.id}
+          messageId={extra?.messageId ?? reply.id}
+          subthreadId={extra?.subthreadId}
+          sourceThreadId={extra?.sourceThreadId}
           threadRootId={threadRootId}
           close={() => {}}
           onOpenLink={onOpenLink}
@@ -402,13 +416,47 @@ it("opens matching PluginMarkdown links from a thread's trailing slot with the t
     // Without a known threadRootId while the thread read is pending, do not bind
     // a panel to the reply ID; once the read resolves, open with the resolved root.
     view.unmount();
-    render(renderPanel(undefined));
+    const pendingView = render(renderPanel(undefined));
     const docLink = await screen.findByRole("link", { name: "Doc" });
     window.addEventListener("click", (e) => e.preventDefault(), { once: true });
     fireEvent.click(docLink);
     expect(screen.queryByText(/Doc panel:/)).not.toBeInTheDocument();
 
+    // In a subthread with distinct source thread and subthread anchor IDs, the
+    // source thread root stays the same both while loading and after resolving.
+    pendingView.unmount();
+    const subthreadView = render(
+      renderPanel(root.id, {
+        messageId: subreply.id,
+        subthreadId: reply.id,
+        sourceThreadId: root.id,
+      }),
+    );
+    fireEvent.click(await screen.findByRole("link", { name: "Doc" }));
+    expect(
+      await screen.findByText(
+        `Doc panel: https://example.org/docs/spec (root ${root.id})`,
+      ),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
     releaseRead();
+    // Subthread loads with the branch anchor (`reply`) as its displayed root,
+    // not the source thread root, yet trailing links still keep the source root.
+    expect(await screen.findByText("Thread reply")).toBeVisible();
+    expect(screen.queryByText("Thread root")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("link", { name: "Doc" }));
+    expect(
+      await screen.findByText(
+        `Doc panel: https://example.org/docs/spec (root ${root.id})`,
+      ),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+    // Once resolved, an ordinary reply-targeted thread without threadRootId
+    // also opens with the resolved thread root.
+    subthreadView.unmount();
+    render(renderPanel(undefined));
     expect(await screen.findByText("Thread root")).toBeVisible();
     fireEvent.click(screen.getByRole("link", { name: "Doc" }));
     expect(

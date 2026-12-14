@@ -728,6 +728,7 @@ function OwnedThreadPanel({
       unreadRequest={unreadRequest}
       requireReadyRoot={requireReadyRoot}
       subthreadId={subthreadId}
+      sourceThreadId={sourceThreadId}
       threadRootId={threadRootId}
       onDraftSaved={onDraftSaved}
       onSend={onSend}
@@ -771,6 +772,7 @@ function ThreadMessages({
   unreadRequest,
   requireReadyRoot,
   subthreadId,
+  sourceThreadId,
   threadRootId,
   onDraftSaved,
   onSend,
@@ -781,6 +783,7 @@ function ThreadMessages({
   intro?: ReactNode;
   trailing?: ThreadPanelProps["trailing"];
   subthreadId?: string | undefined;
+  sourceThreadId?: ThreadPanelProps["sourceThreadId"];
   threadRootId?: ThreadPanelProps["threadRootId"];
   onResolvedRoot?: ThreadPanelProps["onResolvedRoot"];
   /** A route to this reader is on its way: until it lands, a reader not yet
@@ -1877,7 +1880,10 @@ function ThreadMessages({
   // open over this thread's view, as a row's do.
   const viewRoot = composerView?.rootId;
   const inView = !!composerView;
-  const knownRoot = snapshot.root?.id ?? openedRoot(navigation, threadRootId);
+  const knownRoot =
+    snapshot.root?.threadRootId ??
+    snapshot.root?.id ??
+    openedRoot(navigation, threadRootId ?? sourceThreadId);
   const threadRoot = knownRoot ?? messageId;
   const openViewLink = useCallback(
     (url: string) =>
