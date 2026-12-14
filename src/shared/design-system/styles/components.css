@@ -334,14 +334,15 @@
   .buzz-button[data-outline-subtle] {
     --interaction-border: var(--border-standard);
   }
-  /* Inline navigation-row capsule: hollow 1px hairline at rest, opaque panel
-     cutout on a selected row (resetting inherited selected-row text roles),
-     and solid accent with subtle rim and lift when active. */
+  /* Inline navigation-row capsule: hollow 1px outline at rest, opaque panel
+     cutout on a selected or active-sibling row (resetting inherited
+     selected-row text roles and avoiding gray on accent), and solid accent
+     with subtle rim and lift when active. */
   .buzz-button[data-variant="row-control"] {
     font-weight: var(--type-weight-medium);
     color: var(--text-subtle);
     background: transparent;
-    box-shadow: inset 0 0 0 1px var(--border-standard);
+    box-shadow: inset 0 0 0 1px var(--border-prominent);
   }
   .buzz-button[data-variant="row-control"][aria-current] {
     --text-standard: var(--text-sidebar-selected);
@@ -356,13 +357,18 @@
     .buzz-button[data-variant="row-control"]:not(
       [aria-current],
       [data-disabled]
+    ),
+  [data-row-control-active]
+    .buzz-button[data-variant="row-control"]:not(
+      [aria-current],
+      [data-disabled]
     ) {
     --text-standard: var(--text-control-selected);
     --text-subtle: var(--text-secondary);
     --text-metadata: var(--text-tertiary);
     color: var(--text-navigation);
     background: var(--surface-panel);
-    box-shadow: inset 0 0 0 1px var(--border-message-thread);
+    box-shadow: inset 0 0 0 1px var(--border-prominent);
   }
   @media (hover: hover) and (pointer: fine) {
     .buzz-button[data-variant="row-control"]:not(
@@ -379,6 +385,11 @@
       background: var(--affordance-accent-prominent-hover);
     }
     [data-selected]
+      .buzz-button[data-variant="row-control"]:not(
+        [aria-current],
+        [data-disabled]
+      ):hover,
+    [data-row-control-active]
       .buzz-button[data-variant="row-control"]:not(
         [aria-current],
         [data-disabled]
@@ -402,6 +413,14 @@
     background: var(--affordance-accent-prominent-pressed);
   }
   [data-selected]
+    .buzz-button[data-variant="row-control"]:not(
+      [aria-current],
+      [data-disabled]
+    ):is(
+      :active,
+      [aria-expanded="true"]:not([data-highlight-expanded="false"])
+    ),
+  [data-row-control-active]
     .buzz-button[data-variant="row-control"]:not(
       [aria-current],
       [data-disabled]

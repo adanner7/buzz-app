@@ -408,6 +408,21 @@ describe("semantic contrast contract", () => {
     },
   );
 
+  it("checks the row-control outline boundary against the sidebar sheet card fill", () => {
+    const from = "--border-prominent: var(--neutral-8);";
+    expect(tokens).toContain(from);
+    const result = check(
+      tokens.replaceAll(from, "--border-prominent: var(--border-standard);"),
+    );
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain(
+      "light: --border-prominent on --surface-sheet-card",
+    );
+    expect(result.output).toContain(
+      "dark: --border-prominent on --surface-sheet-card",
+    );
+  });
+
   // Green-10 still clears the page surfaces and falls short only on the light
   // tinted own bubbles, through the -own pair. Purple-10 passes the whole
   // guard (3.01–3.22:1 on the dark bubbles), so purple-9 is the first step it
