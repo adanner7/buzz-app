@@ -235,6 +235,74 @@ it.each(["is saved", "fails"] as const)(
   },
 );
 
+it.each(["is put back", "can't be put back"] as const)(
+  "lets the agent go once a reminder whose handoff landed as its last community disconnected %s, without starting it",
+  async (outcome) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const writing = gate();
+    const written = gate();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { files, storage } = disk(async (value) => {
+      if (
+        value?.includes("handing-off") &&
+        !files.get(record)?.includes("handing-off")
+      ) {
+        writing.resolve();
+        await written.promise;
+      } else if (
+        outcome === "can't be put back" &&
+        files.get(record)?.includes("handing-off")
+      )
+        throw new Error("disk full");
+    });
+    const f = await setup({ identities: [echo], storage });
+    let atRelease: string | undefined;
+    f.native.release.mockImplementation(async () => {
+      atRelease = files.get(record);
+    });
+    try {
+      await f.service.save(bot, {
+        attentionEnabled: true,
+        attention: { "watch/tick": timer },
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await writing.promise;
+      f.connect(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(f.native.release).not.toHaveBeenCalled();
+      written.resolve();
+      await vi.waitFor(() =>
+        expect(f.native.release).toHaveBeenCalledWith(bot),
+      );
+      expect(f.run).not.toHaveBeenCalled();
+      if (outcome === "is put back") {
+        expect(JSON.parse(atRelease ?? "{}").timers["watch/tick"]).toEqual({
+          armedAt: 1_000,
+          nextDue: 1_060,
+          used: 0,
+        });
+        f.connect(true);
+        await vi.advanceTimersByTimeAsync(30_000);
+        await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(files.get(record)).not.toContain("handing-off");
+        expect(files.get(record)).toContain('"used":1');
+      } else {
+        expect(atRelease).toContain('"delivery":"handing-off"');
+        // Another copy may hold it now: this one never writes it again.
+        files.set(record, "the other copy's record");
+        await vi.advanceTimersByTimeAsync(400_000);
+        expect(files.get(record)).toBe("the other copy's record");
+        expect(f.run).not.toHaveBeenCalled();
+      }
+    } finally {
+      written.resolve();
+      warn.mockRestore();
+      await f.ctx.fiber.dispose();
+    }
+  },
+);
+
 it("settles a reminder when its community disconnects while another community still runs the agent", async () => {
   vi.useFakeTimers({ now: 1_000_000 });
   const turn = gate();
@@ -1026,11 +1094,16 @@ it.each(["rearmed", "given an earlier deadline", "put back"] as const)(
   },
 );
 
-it("keeps another copy's disable of a second reminder saved while the first ran", async () => {
+it("keeps another copy's disable of a second reminder saved while the first ran, through its next wake", async () => {
   vi.useFakeTimers({ now: 1_000_000 });
   const { disk: shared, open } = sharedFiles();
   const turn = gate();
   const first = await setup({ identities: [echo], storage: open() });
+  const saved = () => JSON.parse(shared.get(record) ?? "{}");
+  const slugs = () =>
+    first.run.mock.calls.map(([{ trigger }]) =>
+      trigger.type === "timer" ? trigger.slug : trigger.type,
+    );
   try {
     first.run.mockImplementation(async ({ trigger }) => {
       if (trigger.type === "timer") await turn.promise;
@@ -1039,23 +1112,36 @@ it("keeps another copy's disable of a second reminder saved while the first ran"
       attentionEnabled: true,
       attention: {
         "watch/a": timer,
-        "watch/b": { ...timer, interval_secs: 3_600 },
+        "watch/b": { ...timer, interval_secs: 90 },
       } as never,
     });
     await vi.advanceTimersByTimeAsync(60_000);
     await vi.waitFor(() => expect(first.run).toHaveBeenCalledOnce());
     // The other copy, reading the file fresh, turns B off.
-    const theirs = JSON.parse(shared.get(record) ?? "{}");
+    const theirs = saved();
     theirs.attention["watch/b"].value.enabled = false;
     shared.set(record, JSON.stringify(theirs));
     turn.resolve();
     await vi.advanceTimersByTimeAsync(5_000);
-    const saved = JSON.parse(shared.get(record) ?? "{}");
-    expect(saved.attention["watch/b"].value.enabled).toBe(false);
-    expect(saved.timers["watch/a"]).toEqual({
+    expect(saved().attention["watch/b"].value.enabled).toBe(false);
+    expect(saved().timers["watch/a"]).toEqual({
       armedAt: 1_000,
       nextDue: 1_120,
       used: 1,
+    });
+    expect(first.service.find(bot)?.attention["watch/b"]?.value).toMatchObject({
+      enabled: false,
+    });
+    // A wakes again, saving its history with the rest of the record.
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(first.run).toHaveBeenCalledTimes(2));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(slugs()).toEqual(["watch/a", "watch/a"]);
+    expect(saved().attention["watch/b"].value.enabled).toBe(false);
+    expect(saved().timers["watch/a"]).toEqual({
+      armedAt: 1_000,
+      nextDue: 1_180,
+      used: 2,
     });
   } finally {
     turn.resolve();
@@ -1068,8 +1154,8 @@ it("keeps another copy's disable of a second reminder saved while the first ran"
     ).toMatchObject({ enabled: false });
     expect(reopened.service.find(bot)?.timers["watch/a"]).toEqual({
       armedAt: 1_000,
-      nextDue: 1_120,
-      used: 1,
+      nextDue: 1_180,
+      used: 2,
     });
   } finally {
     await reopened.ctx.fiber.dispose();

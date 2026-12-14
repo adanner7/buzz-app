@@ -693,18 +693,19 @@ export async function savedTimerMoved(
 export function asSaved(record: AgentRecord) {
   return readRecord(record.pubkey, JSON.parse(recordText(record))) ?? record;
 }
-/** `ours`'s timer at `slug`, its object and run state, saved onto the
- * record saved as `text`, keeping everything else as saved there. Undefined
- * when nothing readable is saved. */
+/** The timer at `slug` as the record `value` has it, its object and run
+ * state, saved onto the record saved as `text`, keeping everything else as
+ * saved there. Undefined when either can't be read. */
 export function withTimerOnto(
   text: string | null,
   key: AgentKey,
   slug: string,
-  ours: AgentRecord,
+  value: string | null,
 ): string | undefined {
   // Another timer's handoff, perhaps running here, is written back as it is.
   const saved = readRecord(key, parsed(text) as AgentRecord | undefined, true);
-  if (!saved) return undefined;
+  const ours = readRecord(key, parsed(value) as AgentRecord | undefined, true);
+  if (!saved || !ours) return undefined;
   const { [slug]: _object, ...attention } = saved.attention;
   const { [slug]: _state, ...timers } = saved.timers ?? {};
   const object = ours.attention[slug];
@@ -714,6 +715,39 @@ export function withTimerOnto(
     attention: object ? { ...attention, [slug]: object } : attention,
     timers: state ? { ...timers, [slug]: state } : timers,
   });
+}
+/** The record saved as `text`, as this program keeps it while running:
+ * what saving `ours` left unchanged stays `ours`'s, the same objects, so a
+ * reminder's handoff in progress is still found by identity. */
+export function keptRecord(
+  text: string | null,
+  key: AgentKey,
+  ours: AgentRecord,
+): AgentRecord {
+  if (text === recordText(ours)) return ours;
+  const saved = readRecord(key, parsed(text) as AgentRecord | undefined, true);
+  const shown = readRecord(key, JSON.parse(recordText(ours)), true);
+  if (!saved || !shown) return ours;
+  const same = (a: unknown, b: unknown) =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const kept = <T extends object>(theirs: T, as: T, mine: T): T => {
+    const fields = new Set([...Object.keys(theirs), ...Object.keys(mine)]);
+    return Object.fromEntries(
+      [...fields].flatMap((field) => {
+        const value = theirs[field as keyof T];
+        if (same(value, as[field as keyof T]))
+          return field in mine ? [[field, mine[field as keyof T]]] : [];
+        return value === undefined ? [] : [[field, value]];
+      }),
+    ) as T;
+  };
+  return {
+    ...kept(saved, shown, ours),
+    attention: kept(saved.attention, shown.attention, ours.attention),
+    ...((saved.timers || ours.timers) && {
+      timers: kept(saved.timers ?? {}, shown.timers ?? {}, ours.timers ?? {}),
+    }),
+  };
 }
 /** As `savedTimerMoved`, in the record saved as `text`. */
 export function timerMoved(

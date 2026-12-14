@@ -255,6 +255,7 @@ import {
   type SaveOnto,
   type SavedTimer,
   asSaved,
+  keptRecord,
   timerIn,
   timerMoved,
   withTimerOnto,
@@ -1425,15 +1426,13 @@ export class AgentsService extends Service implements Agents {
         this.agentChange(key, apply, checked, revision),
       changeTimer: (key, slug, apply, current, revision) => {
         // The timer as this copy has it when the change applies, which its
-        // own earlier writes saved, and the record the change makes.
+        // own earlier writes saved.
         let seen: SavedTimer | undefined;
-        let ours: AgentRecord | undefined;
         return this.agentChange(
           key,
           (record) => {
             seen = timerIn(asSaved(record), slug);
-            ours = apply(record);
-            return ours;
+            return apply(record);
           },
           undefined,
           revision,
@@ -1443,7 +1442,7 @@ export class AgentsService extends Service implements Agents {
             if (seen?.object && timerMoved(saved, key, slug, seen))
               return false;
             if (!current()) return false;
-            return (ours && withTimerOnto(saved, key, slug, ours)) ?? value;
+            return withTimerOnto(saved, key, slug, value) ?? value;
           },
         );
       },
@@ -7607,6 +7606,8 @@ export class AgentsService extends Service implements Agents {
   ) {
     if (given === base) return;
     const next = given && key !== pubkeyOf(key) ? ownRecord(key, given) : given;
+    // A conditional write may save onto what another copy saved, which
+    // this copy then keeps.
     if (next) await writeRecord(this.storage, next, until);
     else {
       if (this.storage.get(recordKey(key)) !== null)
@@ -7615,8 +7616,12 @@ export class AgentsService extends Service implements Agents {
       await removeStandaloneSessions(this.storage, key);
       await removeAttentionWakes(this.storage, key);
     }
+    const kept =
+      next && until
+        ? keptRecord(this.storage.get(recordKey(key)), key, next)
+        : next;
     const { [key]: _, ...others } = this.records;
-    this.records = next ? { ...others, [key]: next } : others;
+    this.records = kept ? { ...others, [key]: kept } : others;
   }
   /** The agent's timers as shown: a handoff no turn here is still running or
    * settling has an unknown outcome, as it has after a restart (readRecord).

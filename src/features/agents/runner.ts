@@ -1024,6 +1024,8 @@ export class AgentRunners {
   /** Per pubkey: native custody is one lock for an agent in every
    * community. */
   private readonly custodyLosses = new Map<string, number>();
+  /** Per pubkey: the custody this copy is letting go of, until it has. */
+  private readonly releasing = new Map<string, number>();
   private workingNow = false;
   private readonly workingListeners = new Set<() => void>();
   constructor(private readonly host: RunnerHost) {
@@ -1131,6 +1133,36 @@ export class AgentRunners {
   custodyGeneration(key: AgentKey) {
     return this.custodyLosses.get(pubkeyOf(key)) ?? 0;
   }
+  /** Whether this copy may still write a reminder it saved under `custody`:
+   * it has held the agent since or, for an occurrence whose turn never
+   * started, it is letting the agent go and has not yet. */
+  private mayWrite(key: AgentKey, custody: number, unstarted = false) {
+    const generation = this.custodyGeneration(key);
+    return (
+      generation === custody ||
+      (unstarted &&
+        generation === custody + 1 &&
+        this.releasing.get(pubkeyOf(key)) === custody)
+    );
+  }
+  /** Holds letting `pubkey`'s agent go until the returned call. */
+  private holdRelease(pubkey: string) {
+    let done!: () => void;
+    this.whileSaving(pubkey, new Promise<void>((resolve) => (done = resolve)));
+    return done;
+  }
+  /** Letting `pubkey`'s agent go waits for `save` to land or fail. */
+  private whileSaving(pubkey: string, save: Promise<unknown>) {
+    const saves = this.reminderSaves.get(pubkey) ?? new Set();
+    this.reminderSaves.set(pubkey, saves);
+    saves.add(save);
+    const done = () => {
+      saves.delete(save);
+      if (!saves.size && this.reminderSaves.get(pubkey) === saves)
+        this.reminderSaves.delete(pubkey);
+    };
+    save.then(done, done);
+  }
   /** A reminder's change to the timer at `slug` in `key`'s record, which
    * letting the agent go waits for. It is dropped, even after waiting behind
    * this copy's other writes, if another copy moved the timer on in the
@@ -1141,24 +1173,16 @@ export class AgentRunners {
     slug: string,
     apply: (record: AgentRecord) => AgentRecord,
     revision?: Revision,
+    unstarted = false,
   ) {
-    const pubkey = pubkeyOf(key);
-    const saves = this.reminderSaves.get(pubkey) ?? new Set();
-    this.reminderSaves.set(pubkey, saves);
     const save = this.host.changeTimer(
       key,
       slug,
       apply,
-      () => this.custodyGeneration(key) === custody,
+      () => this.mayWrite(key, custody, unstarted),
       revision,
     );
-    saves.add(save);
-    const done = () => {
-      saves.delete(save);
-      if (!saves.size && this.reminderSaves.get(pubkey) === saves)
-        this.reminderSaves.delete(pubkey);
-    };
-    save.then(done, done);
+    this.whileSaving(pubkeyOf(key), save);
     return save;
   }
   /** Another copy holds the agent now, in every community, and may run its
@@ -4439,8 +4463,12 @@ export class AgentRunners {
     let attempted = false;
     let rootRefused = false;
     const custody = this.custodyGeneration(agent.key);
+    // Letting the agent go waits from a reminder's handoff until its turn
+    // starts or, if it never does, its occurrence is first put back.
+    let letGo: (() => void) | undefined;
     const woke = () => {
       attempted = true;
+      letGo?.();
       if (!addressed(trigger) && job.matched)
         this.host.woke?.(
           agent.key,
@@ -4472,6 +4500,7 @@ export class AgentRunners {
         return false;
       if (!current()) return false;
       this.handingOff.add(timerHandoff.next[timerHandoffId]);
+      letGo = this.holdRelease(pubkeyOf(agent.key));
       timerHandoffWrite = this.reminderSave(
         agent.key,
         custody,
@@ -4897,37 +4926,48 @@ export class AgentRunners {
           // Once another copy has held the agent, this copy's record may be
           // stale, so it no longer writes it, even after custody returns.
           const settle = () =>
-            this.reminderSave(agent.key, custody, slug, (record) => {
-              const state = record.timers?.[slug];
-              const { due, next } = timerHandoff;
-              if (
-                this.custodyGeneration(agent.key) !== custody ||
-                !state ||
-                !(timerHandoffId in state) ||
-                state[timerHandoffId] !== next[timerHandoffId]
-              )
-                return record;
-              const { delivery: _, [timerHandoffId]: _id, ...finished } = state;
-              let settled: TimerState = finished;
-              if (!attempted) {
-                if (!pending.skipped)
-                  settled = {
-                    ...finished,
-                    used: due.used,
-                    nextDue: state === next ? due.nextDue : state.nextDue,
-                  };
-              } else if (
-                lifetime.aborted ||
-                !working.ok() ||
-                working.undelivered()
-              ) {
-                settled = { ...finished, delivery: "uncertain" };
-              }
-              return {
-                ...record,
-                timers: { ...record.timers, [slug]: settled },
-              };
-            });
+            this.reminderSave(
+              agent.key,
+              custody,
+              slug,
+              (record) => {
+                const state = record.timers?.[slug];
+                const { due, next } = timerHandoff;
+                if (
+                  !this.mayWrite(agent.key, custody, !attempted) ||
+                  !state ||
+                  !(timerHandoffId in state) ||
+                  state[timerHandoffId] !== next[timerHandoffId]
+                )
+                  return record;
+                const {
+                  delivery: _,
+                  [timerHandoffId]: _id,
+                  ...finished
+                } = state;
+                let settled: TimerState = finished;
+                if (!attempted) {
+                  if (!pending.skipped)
+                    settled = {
+                      ...finished,
+                      used: due.used,
+                      nextDue: state === next ? due.nextDue : state.nextDue,
+                    };
+                } else if (
+                  lifetime.aborted ||
+                  !working.ok() ||
+                  working.undelivered()
+                ) {
+                  settled = { ...finished, delivery: "uncertain" };
+                }
+                return {
+                  ...record,
+                  timers: { ...record.timers, [slug]: settled },
+                };
+              },
+              undefined,
+              !attempted,
+            );
           // A turn that never started can run later, so keep putting its
           // occurrence back while this runner lasts, and hold its later ones
           // meanwhile; a started one keeps its handoff, never resent.
@@ -4945,6 +4985,7 @@ export class AgentRunners {
               // Another copy moved it on: this one never writes it again.
               if (error instanceof StaleWrite) stale = true;
               if (attempted || stale) break;
+              letGo?.();
               this.puttingBack.set(putBackKey(agent.key, slug), pending);
               // Retiring the runner, as when the app stops, ends the wait; a
               // replaced one's retry comes early.
@@ -4960,6 +5001,7 @@ export class AgentRunners {
               });
             }
           }
+          letGo?.();
           if (this.puttingBack.get(putBackKey(agent.key, slug)) === pending) {
             this.puttingBack.delete(putBackKey(agent.key, slug));
             this.wake(agent.key);
@@ -5357,10 +5399,17 @@ export class AgentRunners {
       // It stays held while the agent runs here in another community.
       for (const other of this.runners.values())
         if (other.member.pubkey === pubkey && this.runs(other.key)) return;
-      this.custodyLosses.set(pubkey, (this.custodyLosses.get(pubkey) ?? 0) + 1);
+      const custody = this.custodyLosses.get(pubkey) ?? 0;
+      this.custodyLosses.set(pubkey, custody + 1);
       // A reminder save that passed its custody check lands, or fails,
-      // first, so it never writes over the record of the next holder.
-      await Promise.allSettled(this.reminderSaves.get(pubkey) ?? []);
+      // first, so it never writes over the record of the next holder; an
+      // occurrence it saved whose turn never started is put back first.
+      this.releasing.set(pubkey, custody);
+      try {
+        await Promise.allSettled(this.reminderSaves.get(pubkey) ?? []);
+      } finally {
+        this.releasing.delete(pubkey);
+      }
       await this.host.custody
         ?.release(pubkey)
         .catch((error) =>
