@@ -10,7 +10,7 @@ import {
 import { PagesService } from "../features/pages/service";
 import type { PluginStorage } from "./storage";
 import type { StorageResult } from "./types";
-import { pluginInstalled } from "./status";
+import { pluginInstalled } from "./installation-status";
 
 const ready = (
   enabled = true,

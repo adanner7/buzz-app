@@ -92,7 +92,7 @@ import { AgentSaveButton } from "./AgentSaveButton";
 import { useOpenTranscript } from "./OpenedConversation";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { isBundledOwner } from "../../plugins/provenance";
-import { pluginInstalled } from "../../plugins/status";
+import { pluginInstalled } from "../../plugins/installation-status";
 import {
   awaitRecommendation,
   candidatesFor,
