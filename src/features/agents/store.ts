@@ -1,4 +1,4 @@
-import { interestPaused, sourceCompleted, sourceSignature } from "./attention";
+import { sourceCompleted, sourceSignature } from "./attention";
 import { sameSchedule } from "./calendar";
 // Device-local settings for agents: the attention objects of each agent's
 // membership in a community, in the `agent-attention/v1` shape, with its
@@ -646,16 +646,36 @@ export const sameTimerState = (
     a.used === b.used &&
     a.delivery === b.delivery);
 
-/** The timer as saved now, with its Interest and run state, when another
- * program moved it on from `seen` since this one read the record: spent,
- * removed, turned off, paused or rearmed it, or used more of the same
- * schedule or moved its deadline. A timer saved without its Interest comes
- * back as none. Undefined when nothing is saved or it did not move on. */
+/** A timer as a record has it: its object, the Interest that object names
+ * and its run state, each absent when the record has none. */
+export type SavedTimer = Readonly<{
+  object: AttentionObject | undefined;
+  interest: AttentionObject | undefined;
+  state: TimerState | undefined;
+}>;
+export function timerIn(
+  record: AgentRecord | undefined,
+  slug: string,
+): SavedTimer {
+  const object = record?.attention[slug];
+  const timer = object?.value.type === "timer" ? object.value : undefined;
+  return {
+    object: timer && object,
+    interest: timer && record?.attention[`interest/${timer.interest_id}`],
+    state: timer && record?.timers?.[slug],
+  };
+}
+/** The timer as saved now, when another program changed it from `seen`
+ * since this one read the record: added, removed or edited it, as by a
+ * rearm, a schedule edit or turning it off, edited or removed its Interest,
+ * or moved its run state either way. Undefined when nothing is saved or it
+ * is unchanged. Delivery is not compared, as a restart reads a handoff as
+ * uncertain. */
 export async function savedTimerMoved(
   storage: AgentStore,
   key: AgentKey,
   slug: string,
-  seen: TimerState,
+  seen: SavedTimer,
 ) {
   return timerMoved(await storage.read(recordKey(key)), key, slug, seen);
 }
@@ -664,31 +684,24 @@ export function timerMoved(
   text: string | null,
   key: AgentKey,
   slug: string,
-  seen: TimerState,
-):
-  | {
-      object: AttentionObject | undefined;
-      interest: AttentionObject | undefined;
-      state: TimerState | undefined;
-    }
-  | undefined {
+  seen: SavedTimer,
+): SavedTimer | undefined {
   const record = readRecord(key, parsed(text) as AgentRecord | undefined);
   if (!record) return undefined;
-  const timer = record.attention[slug]?.value;
-  const interest =
-    timer?.type === "timer"
-      ? record.attention[`interest/${timer.interest_id}`]
-      : undefined;
-  const object = interest && record.attention[slug];
-  const state = object && record.timers?.[slug];
+  const saved = timerIn(record, slug);
+  const same = (a?: AttentionObject, b?: AttentionObject) =>
+    JSON.stringify(a?.value) === JSON.stringify(b?.value);
+  const { state } = saved;
+  const ran = seen.state;
   const moved =
-    timer?.type !== "timer" ||
-    !object ||
-    !timer.enabled ||
-    interestPaused(record.attention, timer.interest_id) ||
-    timer.armed_at !== seen.armedAt ||
-    (!!state && (state.used > seen.used || state.nextDue > seen.nextDue));
-  return moved ? { object, interest, state } : undefined;
+    !same(saved.object, seen.object) ||
+    !same(saved.interest, seen.interest) ||
+    (!!state &&
+      !!ran &&
+      (state.armedAt !== ran.armedAt ||
+        state.used !== ran.used ||
+        state.nextDue !== ran.nextDue));
+  return moved ? saved : undefined;
 }
 
 /** `record` with a timer pass's progress, or undefined when that changes

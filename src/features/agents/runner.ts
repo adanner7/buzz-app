@@ -762,6 +762,7 @@ export type RunnerHost = RunnerHandleHost & {
     slug: string,
     apply: (record: AgentRecord) => AgentRecord,
     current: () => boolean,
+    revision?: Revision,
   ): Promise<AgentRecord>;
   /** Takes the timer as saved, with its Interest and run state, when another
    * copy moved it on from `seen`, as by running, spending, removing, turning
@@ -1139,6 +1140,7 @@ export class AgentRunners {
     custody: number,
     slug: string,
     apply: (record: AgentRecord) => AgentRecord,
+    revision?: Revision,
   ) {
     const pubkey = pubkeyOf(key);
     const saves = this.reminderSaves.get(pubkey) ?? new Set();
@@ -1148,6 +1150,7 @@ export class AgentRunners {
       slug,
       apply,
       () => this.custodyGeneration(key) === custody,
+      revision,
     );
     saves.add(save);
     const done = () => {
@@ -4870,6 +4873,8 @@ export class AgentRunners {
         job.guardedWake?.current();
         job.guardedWake?.drop();
         this.sourceJobs.delete(job);
+        // Set once another copy moved its timer on: nothing here writes it.
+        let stale = false;
         if (timerHandoff && trigger.type === "timer") {
           const { slug } = trigger;
           const object = job.matched?.object;
@@ -4938,7 +4943,8 @@ export class AgentRunners {
             } catch (error) {
               console.warn("Reminder handoff was not settled", error);
               // Another copy moved it on: this one never writes it again.
-              if (attempted || error instanceof StaleWrite) break;
+              if (error instanceof StaleWrite) stale = true;
+              if (attempted || stale) break;
               this.puttingBack.set(putBackKey(agent.key, slug), pending);
               // Retiring the runner, as when the app stops, ends the wait; a
               // replaced one's retry comes early.
@@ -4979,9 +4985,11 @@ export class AgentRunners {
           sourceCompleted(this.host.record(agent.key).sourceRuns, object)
         )
           await this.completeSource(agent.key, object, job.matched?.revision);
-        if (trigger.type === "timer")
-          await this.host.change(
+        if (trigger.type === "timer" && !stale)
+          await this.reminderSave(
             agent.key,
+            custody,
+            object.slug,
             (record) =>
               record.attention[object.slug] === object &&
               timerSpent(
@@ -4995,7 +5003,6 @@ export class AgentRunners {
               )
                 ? setAttention(record, object.slug, null)
                 : record,
-            false,
             { slug: object.slug, head: job.matched?.revision },
           );
       })

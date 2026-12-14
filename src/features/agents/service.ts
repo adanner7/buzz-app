@@ -253,6 +253,8 @@ import {
   sameTimerState,
   savedTimerMoved,
   type SaveCondition,
+  type SavedTimer,
+  timerIn,
   timerMoved,
   recordText,
   readTeams,
@@ -1419,26 +1421,21 @@ export class AgentsService extends Service implements Agents {
       },
       change: (key, apply, checked, revision) =>
         this.agentChange(key, apply, checked, revision),
-      changeTimer: (key, slug, apply, current) => {
+      changeTimer: (key, slug, apply, current, revision) => {
         // The timer as this copy has it when the change applies, which its
         // own earlier writes saved.
-        let seen: TimerState | undefined;
+        let seen: SavedTimer | undefined;
         return this.agentChange(
           key,
           (record) => {
-            const timer = record.attention[slug]?.value;
-            seen =
-              record.timers?.[slug] ??
-              (timer?.type === "timer"
-                ? { armedAt: timer.armed_at, used: 0, nextDue: 0 }
-                : undefined);
+            seen = timerIn(record, slug);
             return apply(record);
           },
           undefined,
-          undefined,
+          revision,
           // Recheck that this copy still holds it last, just before saving.
           (saved) =>
-            (!seen || !timerMoved(saved, key, slug, seen)) && current(),
+            (!seen?.object || !timerMoved(saved, key, slug, seen)) && current(),
         );
       },
       changing: (key) => this.changing.has(key),
@@ -7537,33 +7534,38 @@ export class AgentsService extends Service implements Agents {
     return record;
   }
   /** Takes a timer as saved, with its Interest and run state, when another
-   * program moved it on from `seen`, as another copy of the app that held the
-   * agent does by running, spending, removing, turning off, pausing or
-   * rearming it; resolves with whether it did. Rejects when the saved record can't be read. Only
-   * this program's copy of that timer changes: nothing is written, so that
+   * program changed it from how this one has it, with `seen` as its run
+   * state, as another copy of the app that held the agent does by running,
+   * spending, removing, editing, pausing or rearming it; resolves with
+   * whether it did. Rejects when the saved record can't be read. Only this
+   * program's copy of that timer changes: nothing is written, so that
    * program's edits stay as saved. */
   private adoptSavedTimer(key: AgentKey, slug: string, seen: TimerState) {
     return this.queued(key, async () => {
-      const saved = await savedTimerMoved(this.storage, key, slug, seen);
       const record = this.records[key];
       const shown = record?.timers?.[slug];
-      if (!saved || !record || (shown && !sameTimerState(shown, seen)))
-        return false;
-      const { [slug]: _object, ...attention } = record.attention;
+      if (!record || (shown && !sameTimerState(shown, seen))) return false;
+      const saved = await savedTimerMoved(this.storage, key, slug, {
+        ...timerIn(record, slug),
+        state: seen,
+      });
+      // Its turn came after a change to it here, which now decides.
+      if (!saved || this.records[key] !== record) return false;
+      const { [slug]: _object, ...kept } = record.attention;
+      const attention: Record<string, AttentionObject> = kept;
       const { [slug]: _state, ...timers } = record.timers ?? {};
       const { object, interest, state } = saved;
+      if (object?.value.type === "timer") {
+        const parent = `interest/${object.value.interest_id}`;
+        delete attention[parent];
+        if (interest) attention[parent] = interest;
+        attention[slug] = object;
+      }
       this.records = {
         ...this.records,
         [key]: {
           ...record,
-          attention:
-            object && interest
-              ? {
-                  ...attention,
-                  [interest.slug]: interest,
-                  [slug]: object,
-                }
-              : attention,
+          attention,
           timers: state ? { ...timers, [slug]: state } : timers,
         },
       };

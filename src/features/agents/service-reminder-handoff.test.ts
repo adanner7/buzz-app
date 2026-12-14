@@ -914,3 +914,114 @@ it.each([
     }
   },
 );
+
+it("runs a reminder whose Interest was never saved", async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const { storage } = disk();
+  const f = await setup({ identities: [echo], storage });
+  try {
+    await f.service.save(bot, {
+      attentionEnabled: true,
+      attention: { "watch/tick": { ...timer, interest_id: "solo" } } as never,
+    });
+    expect(f.service.find(bot)?.attention["interest/solo"]).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(65_000);
+    await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+    expect(f.service.find(bot)?.attention["watch/tick"]).toBeDefined();
+  } finally {
+    await f.ctx.fiber.dispose();
+  }
+});
+
+it("puts back an unstarted reminder after this copy pauses its Interest", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  let recovered = false;
+  const { f, files } = await unstarted(() => recovered);
+  try {
+    recovered = true;
+    await f.service.save(bot, {
+      attention: {
+        "interest/default": {
+          type: "interest",
+          instructions: "Be brief.",
+          paused: true,
+        },
+      } as never,
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(files.get(record)).not.toContain("handing-off");
+    expect(f.service.find(bot)?.timers["watch/tick"]).toMatchObject({
+      used: 0,
+    });
+    expect(f.run).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+    await f.ctx.fiber.dispose();
+  }
+});
+
+it.each(["rearmed", "given an earlier deadline", "put back"] as const)(
+  "keeps a reminder another copy %s while this copy's save waited behind another write",
+  async (change) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const turn = gate();
+    const stalled = gate();
+    const unstall = gate();
+    const files = new Map<string, string>();
+    const storage = fileStore(
+      new Map(),
+      async (key, value) => {
+        if (key === "other") {
+          stalled.resolve();
+          await unstall.promise;
+        }
+        if (value === null) files.delete(key);
+        else files.set(key, value);
+      },
+      undefined,
+      async (key) => files.get(key) ?? null,
+    );
+    const f = await setup({ identities: [echo], storage });
+    let stall: Promise<void> | undefined;
+    try {
+      f.run.mockImplementation(async ({ trigger }) => {
+        if (trigger.type === "timer") await turn.promise;
+      });
+      const once = { ...timer, max_occurrences: change === "rearmed" ? 1 : 10 };
+      await f.service.save(bot, {
+        attentionEnabled: true,
+        attention: { "watch/tick": once },
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+      stall = storage.set("other", "held");
+      await stalled.promise;
+      turn.resolve();
+      await vi.advanceTimersByTimeAsync(1_000);
+      // Unnoticed, another copy saved its change meanwhile.
+      const theirs = JSON.parse(files.get(record) ?? "{}");
+      if (change === "rearmed") {
+        theirs.attention["watch/tick"].value.armed_at = 1_200;
+        theirs.timers = {};
+      } else if (change === "given an earlier deadline") {
+        theirs.attention["watch/tick"].value.interval_secs = 40;
+        theirs.timers = {
+          "watch/tick": { armedAt: 1_000, used: 1, nextDue: 1_100 },
+        };
+      } else
+        theirs.timers = {
+          "watch/tick": { armedAt: 1_000, used: 0, nextDue: 1_060 },
+        };
+      files.set(record, JSON.stringify(theirs));
+      const saved = files.get(record);
+      unstall.resolve();
+      await stall;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(files.get(record)).toBe(saved);
+    } finally {
+      unstall.resolve();
+      turn.resolve();
+      await f.ctx.fiber.dispose();
+    }
+  },
+);
