@@ -5178,21 +5178,21 @@ it.each(["row", "header"] as const)(
               id: "broken",
               label: "Broken icon",
               icon: <BrokenRow />,
-              group: { id: "notifications", label: "Other title" },
+              group: [{ id: "notifications", label: "Other title" }],
               onSelect: () => {},
             },
             {
               id: "hour",
               label: "Snooze for an hour",
               icon: <svg />,
-              group: { id: "notifications", label: "Snooze" },
+              group: [{ id: "notifications", label: "Snooze" }],
               onSelect: () => {},
             },
             {
               id: "healthy",
               label: "Healthy item",
               icon: <svg />,
-              group: { id: "notifications", label: " " },
+              group: [{ id: "notifications", label: " " }],
               onSelect: () => {},
             },
           ],
@@ -5246,7 +5246,7 @@ it.each(["row", "header"] as const)(
   },
 );
 
-it("combines actions across plugins at the first group's position and keeps a lone action flat", async () => {
+it("combines nested groups across plugins by parent path, flattens singletons and invalid paths, and restores focus", async () => {
   const user = userEvent.setup();
   const downloaded: string[] = [];
   const registry = rowRegistry(
@@ -5258,30 +5258,76 @@ it("combines actions across plugins at the first group's position and keeps a lo
           id: "broken",
           label: "Broken icon",
           icon: <BrokenRow />,
-          group: { id: "export", label: "Export" },
+          group: [
+            { id: "export", label: "Export" },
+            { id: "formats", label: "Formats" },
+          ],
           onSelect: () => {},
         },
         {
           id: "text",
           label: "Text file",
           icon: <svg />,
-          group: { id: "export", label: "Export" },
+          group: [
+            { id: "export", label: "Export" },
+            { id: "formats", label: "Formats" },
+          ],
+          onSelect: () => {},
+        },
+        {
+          id: "summary",
+          label: "Summary",
+          icon: <svg />,
+          group: [
+            { id: "export", label: "Export" },
+            { id: "only-one", label: "Only one" },
+          ],
           onSelect: () => {},
         },
         {
           id: "pin",
           label: "Pin channel",
           icon: <svg />,
-          group: { id: "files.pin", label: "Pin" },
+          group: [{ id: "files.pin", label: "Pin" }],
+          onSelect: () => {},
+        },
+        {
+          id: "bad-nested",
+          label: "Invalid nested",
+          icon: <svg />,
+          group: [
+            { id: "export", label: "Export" },
+            { id: "bad", label: " " },
+          ],
           onSelect: () => {},
         },
         ...["email", "link"].map((id) => ({
           id,
           label: id,
           icon: <BrokenRow />,
-          group: { id: "share", label: "Share" },
+          group: [{ id: "share", label: "Share" }],
           onSelect: () => {},
         })),
+        {
+          id: "archive-csv",
+          label: "Archive CSV",
+          icon: <svg />,
+          group: [
+            { id: "archive", label: "Archive" },
+            { id: "formats", label: "Archive formats" },
+          ],
+          onSelect: () => {},
+        },
+        {
+          id: "archive-json",
+          label: "Archive JSON",
+          icon: <svg />,
+          group: [
+            { id: "archive", label: "Archive" },
+            { id: "formats", label: "Archive formats" },
+          ],
+          onSelect: () => {},
+        },
       ],
     },
     {
@@ -5292,7 +5338,10 @@ it("combines actions across plugins at the first group's position and keeps a lo
           id: "events",
           label: "Calendar events",
           icon: <svg />,
-          group: { id: "export", label: "Download" },
+          group: [
+            { id: "export", label: "Download" },
+            { id: "formats", label: "File types" },
+          ],
           onSelect: () => {
             downloaded.push(row.id);
           },
@@ -5309,22 +5358,84 @@ it("combines actions across plugins at the first group's position and keeps a lo
   });
   const row = await screen.findByRole("button", { name: "alpha" });
   fireEvent.keyDown(row, { key: "ContextMenu" });
-  const trigger = await screen.findByRole("menuitem", { name: "Export" });
+  const exportTrigger = await screen.findByRole("menuitem", { name: "Export" });
   expect(screen.queryByRole("menuitem", { name: "Share" })).toBeNull();
   const items = screen.getAllByRole("menuitem");
-  expect(items[items.indexOf(trigger) + 1]).toHaveAccessibleName("Pin channel");
-  trigger.focus();
+  expect(items[items.indexOf(exportTrigger) + 1]).toHaveAccessibleName(
+    "Pin channel",
+  );
+  expect(items[items.indexOf(exportTrigger) + 2]).toHaveAccessibleName(
+    "Invalid nested",
+  );
+  expect(items[items.indexOf(exportTrigger) + 3]).toHaveAccessibleName(
+    "Archive",
+  );
+
+  // Same child group id ("formats") under a second parent stays separate.
+  const archiveTrigger = screen.getByRole("menuitem", { name: "Archive" });
+  archiveTrigger.focus();
   await user.keyboard("{ArrowRight}");
-  const popup = await screen.findByRole("menu", { name: "Export for alpha" });
+  const archivePopup = await screen.findByRole("menu", {
+    name: "Archive for alpha",
+  });
   expect(
-    within(popup)
+    within(archivePopup)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Archive formats"]);
+  within(archivePopup)
+    .getByRole("menuitem", { name: "Archive formats" })
+    .focus();
+  await user.keyboard("{ArrowRight}");
+  const archiveFormats = await screen.findByRole("menu", {
+    name: "Archive formats for alpha",
+  });
+  expect(
+    within(archiveFormats)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Archive CSV", "Archive JSON"]);
+  await user.keyboard("{ArrowLeft}");
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("menu", { name: "Archive formats for alpha" }),
+    ).toBeNull(),
+  );
+  await user.keyboard("{ArrowLeft}");
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("menu", { name: "Archive for alpha" }),
+    ).toBeNull(),
+  );
+
+  // First parent combines cross-plugin nested group and flattens singleton child.
+  exportTrigger.focus();
+  await user.keyboard("{ArrowRight}");
+  const exportPopup = await screen.findByRole("menu", {
+    name: "Export for alpha",
+  });
+  expect(
+    within(exportPopup)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent),
+  ).toEqual(["Formats", "Summary"]);
+  within(exportPopup).getByRole("menuitem", { name: "Formats" }).focus();
+  await user.keyboard("{ArrowRight}");
+  const formatsPopup = await screen.findByRole("menu", {
+    name: "Formats for alpha",
+  });
+  expect(
+    within(formatsPopup)
       .getAllByRole("menuitem")
       .map((item) => item.textContent),
   ).toEqual(["Text file", "Calendar events"]);
-  within(popup).getByRole("menuitem", { name: "Calendar events" }).focus();
+  within(formatsPopup)
+    .getByRole("menuitem", { name: "Calendar events" })
+    .focus();
   await user.keyboard("{Enter}");
   expect(downloaded).toEqual(["alpha"]);
   await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  await waitFor(() => expect(row).toHaveFocus());
 });
 
 it("gives a Solo row's plugin menu items the same section key as its render", async () => {

@@ -85,6 +85,8 @@ import {
   sidebarRowSortModifiers,
   sidebarRowSortModes,
   sortSidebarRows,
+  type SidebarRowMenuGroup,
+  type SidebarRowMenuLayoutNode,
   type SidebarRows,
   type RegisteredSidebarRows,
 } from "../../features/channel-navigation/sidebar-rows-service";
@@ -1739,14 +1741,26 @@ export function ChannelInventory({
     const muteable =
       queries.sidebarPreferences.muteWritable && !!preferences.data;
     const readable = queries.unread.sync().capability === "frontier-sync";
-    const entries = [];
+    const entries: (
+      | {
+          group?: readonly SidebarRowMenuGroup[] | undefined;
+          icon: ReactNode;
+          item: ReactNode;
+        }
+      | {
+          group?: readonly SidebarRowMenuGroup[] | undefined;
+          pluginKey: string;
+          icon: ReactNode;
+          item: ReactNode;
+        }
+    )[] = [];
     if (muteable && mute) {
       const intent = mute.intents.get(channel.id);
       const muted = intent?.pending
         ? intent.muted
         : (preferences.data?.muted.includes(channel.id) ?? false);
       entries.push({
-        group: { id: "notifications", label: "Notifications" },
+        group: [{ id: "notifications", label: "Notifications" }],
         icon: <BellIcon size={14} />,
         item: (
           <MenuItem
@@ -1801,42 +1815,42 @@ export function ChannelInventory({
         ),
       });
     }
-    for (const { submenu, items: members } of sidebarRowMenuLayout(entries)) {
-      const items = members.map((member) => member.item);
-      if (!submenu) {
-        actions.push(...items);
-        continue;
-      }
-      const trigger = members.reduceRight<ReactNode>((fallback, entry) => {
-        const button = (
-          <MenuSubmenuTrigger>
-            <MenuIcon>{entry.icon}</MenuIcon>
-            {submenu.label}
-          </MenuSubmenuTrigger>
+    const renderLayoutNodes = (
+      nodes: readonly SidebarRowMenuLayoutNode<(typeof entries)[number]>[],
+    ): ReactNode[] =>
+      nodes.map((node) => {
+        if (node.kind === "item") return node.item.item;
+        const trigger = node.members.reduceRight<ReactNode>(
+          (fallback, entry) => {
+            const button = (
+              <MenuSubmenuTrigger>
+                <MenuIcon>{entry.icon}</MenuIcon>
+                {node.label}
+              </MenuSubmenuTrigger>
+            );
+            if (!("pluginKey" in entry)) return button;
+            return (
+              <ContributionBoundary
+                key={entry.pluginKey}
+                resetIdentity={rowContributions}
+                fallback={fallback}
+              >
+                {button}
+              </ContributionBoundary>
+            );
+          },
+          null,
         );
-        if (!("pluginKey" in entry)) return button;
         return (
-          <ContributionBoundary
-            key={entry.pluginKey}
-            resetIdentity={rowContributions}
-            fallback={fallback}
-          >
-            {button}
-          </ContributionBoundary>
+          <MenuSubmenu key={`group:${node.pathKey}`}>
+            {trigger}
+            <MenuSubmenuPopup aria-label={`${node.label} for ${channel.name}`}>
+              {renderLayoutNodes(node.children)}
+            </MenuSubmenuPopup>
+          </MenuSubmenu>
         );
-      }, null);
-      actions.push(
-        <MenuSubmenu key={`group:${submenu.id}`}>
-          {trigger}
-          <MenuSubmenuPopup
-            aria-label={`${submenu.label} for ${channel.name}`}
-            finalFocus={false}
-          >
-            {items}
-          </MenuSubmenuPopup>
-        </MenuSubmenu>,
-      );
-    }
+      });
+    actions.push(...renderLayoutNodes(sidebarRowMenuLayout(entries)));
     if (readable)
       actions.push(
         <ChannelReadMenuItem

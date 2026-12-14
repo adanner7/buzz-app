@@ -965,19 +965,24 @@ Use `sidebarRows.register({ version: 1, id, menuItems })` to add actions to
 the sidebar row and channel header `⋯` menus. Buzz calls `menuItems(row)` on
 each render. Return actions with `id`, `label`, `icon` and `onSelect`.
 
-Give related actions the same `group`, such as
-`{ id: "example.export", label: "Export" }` for CSV and JSON downloads.
-Two or more actions with the same group ID share a submenu. The first
-action sets the trigger’s position and label. Buzz uses the first icon that
+Give related actions a `group` path (outermost first), such as
+`[{ id: "example.export", label: "Export" }]` or
+`[{ id: "example.export", label: "Export" }, { id: "formats", label: "Formats" }]`
+for nested submenus of arbitrary depth. At each level, two or more actions
+sharing a group (directly or in nested groups) form a submenu at the first
+member’s position and use its label. Buzz uses the first descendant icon that
 renders and omits the trigger if all icons fail. Buzz lists Mute first when
-available, then contributions by key, preserving each array's order.
-Mute uses `{ id: "notifications", label: "Notifications" }`.
+available, then contributions by key, preserving each array's order. Mute uses
+`[{ id: "notifications", label: "Notifications" }]`.
 
-Group IDs are shared across plugins. Prefix one with your plugin ID unless
-you want to join another group. Use the same ID format as actions and a
-nonblank label. Single actions and items with invalid groups stay flat.
-Hosts with this feature set `sidebarRows.menuGroups === true`. Older hosts
-ignore `group` and show the actions flat.
+Groups are keyed by parent path and shared across plugins at each level, so
+the same ID under two different parents creates two separate submenus. Prefix
+top-level IDs with your plugin ID unless you want to join another group. Use
+the same ID format as actions and a nonblank label. A group with a single
+action flattens into its enclosing menu, and items with an invalid group path
+stay flat at the top level. Hosts with this feature set
+`sidebarRows.menuGroups === true`. Older hosts ignore `group` and show every
+action flat.
 
 ## Solo drafts
 
