@@ -617,8 +617,8 @@ test("a conversation moved into a full card pins under its edge with focus", asy
   // last row instead, with focus, and the card keeps its size.
   const size = await dms.getAttribute("aria-valuenow");
   await moveTo("dm-127", {
-    role: "menuitemradio",
-    name: "Direct messages",
+    role: "menuitem",
+    name: "Remove from Parking",
     exact: true,
   });
   // The copy leaving Parking fades out inert; the live row is the other one.

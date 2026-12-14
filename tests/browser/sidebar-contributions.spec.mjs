@@ -2415,7 +2415,9 @@ appTest.describe("Solo header accessories", () => {
         await page
           .getByRole("menuitem", { name: "Move to", exact: true })
           .hover();
-        await page.getByRole("menuitem", { name: "Work", exact: true }).click();
+        await page
+          .getByRole("menuitemradio", { name: "Work", exact: true })
+          .click();
         await page.mouse.move(0, 0);
         await expect(disclosure).toBeFocused();
         await expect(disclosure).toHaveAttribute("aria-expanded", "false");

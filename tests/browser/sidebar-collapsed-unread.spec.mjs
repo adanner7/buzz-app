@@ -138,7 +138,7 @@ test("collapsed headings follow unread, confirmed mute and read changes", async 
   await move.press("ArrowRight");
   await page
     .getByRole("menu", { name: "Move Beta to workspace", exact: true })
-    .getByRole("menuitemradio", { name: "Team", exact: true })
+    .getByRole("menuitem", { name: /^Remove from / })
     .click();
   const team = page.locator('[data-sidebar-section="channels"]');
   const unfiled = team.locator('button[data-channel-id="beta"]');
