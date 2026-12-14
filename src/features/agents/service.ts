@@ -8135,7 +8135,7 @@ export class AgentsService extends Service implements Agents {
     own.set(agent.key, entry);
     previous?.close();
     // Its row may be unchanged, but its relay is new.
-    if (!this.update() && previous) this.notify();
+    if (!this.update()) this.notify();
     // Its listener starts connected, so no reconnect refreshes what a replaced
     // session may have missed.
     void this.coreMemory.refresh(agent.key);
