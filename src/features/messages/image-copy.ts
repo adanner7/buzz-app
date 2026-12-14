@@ -32,8 +32,12 @@ async function fullImage(
   image: HTMLImageElement,
   source: string | undefined,
 ): Promise<HTMLImageElement> {
-  if (!source || new URL(source, document.baseURI).href === image.src)
+  if (!source) return image;
+  if (new URL(source, document.baseURI).href === image.src) {
+    // The stage may still be loading the original it just switched to.
+    if (!image.complete) await image.decode();
     return image;
+  }
   const full = new Image();
   full.referrerPolicy = "no-referrer";
   full.crossOrigin = "anonymous";
