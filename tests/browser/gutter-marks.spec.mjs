@@ -579,3 +579,148 @@ for (const { height, room, close } of [
     }
   });
 }
+
+test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover pause, burst coalescing, and scrolled-up silence", async ({
+  page,
+}, testInfo) => {
+  const server = await createServer({
+    configFile: false,
+    envFile: false,
+    logLevel: "error",
+    server: { host: "127.0.0.1", port: 0, strictPort: false },
+  });
+  await server.listen();
+  try {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.setViewportSize({ width: 900, height: 700 });
+    await page.goto(
+      `http://127.0.0.1:${server.httpServer.address().port}/tests/fixtures/activity-groups.html?thread-title&gutter&task-mark&tail-history&live-arrivals`,
+    );
+    await page.getByRole("button", { name: "Bubbles", exact: true }).click();
+    await page.getByRole("button", { name: "Channel actions" }).click();
+    await page.getByRole("menuitemradio", { name: "Gutter marks" }).click();
+    await page.keyboard.press("Escape");
+    const history = page.getByRole("region", {
+      name: "Channel message history",
+    });
+    await virtuaIdle(page, history);
+
+    // Initial hydration and switching to Gutter marks never opens an arrival preview.
+    const activeCallout = page.locator('[data-gutter-arrival="active"]');
+    await expect(activeCallout).toHaveCount(0);
+
+    // 1. Short full live arrival: clamps above composer, shows R1 rim, no "now" timestamp.
+    await page.getByRole("button", { name: "Arrive short" }).click();
+    await expect(activeCallout).toBeVisible();
+    await expect(
+      activeCallout.getByText("Task: Review arrival preview motion polish"),
+    ).toBeVisible();
+    await expect(activeCallout.getByText(/^now$/i)).toHaveCount(0);
+    const rimArc = activeCallout
+      .locator("[data-gutter-arrival-rim] path")
+      .nth(1);
+    await expect(rimArc).toBeVisible();
+
+    const composerBox = await page
+      .locator("[data-fixture-composer]")
+      .boundingBox();
+    const calloutBox = await activeCallout.boundingBox();
+    expect(composerBox).not.toBeNull();
+    expect(calloutBox).not.toBeNull();
+    expect(calloutBox.y + calloutBox.height).toBeLessThanOrEqual(
+      composerBox.y + 1,
+    );
+
+    // Silent hover pause: rim freezes across animation frames with zero extra UI.
+    await activeCallout.hover();
+    const pausedDash = await rimArc.getAttribute("stroke-dasharray");
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          let frames = 15;
+          const step = () =>
+            --frames <= 0 ? resolve(undefined) : requestAnimationFrame(step);
+          requestAnimationFrame(step);
+        }),
+    );
+    expect(await rimArc.getAttribute("stroke-dasharray")).toBe(pausedDash);
+    await expect(activeCallout.getByText(/paused/i)).toHaveCount(0);
+    await page.screenshot({
+      path: testInfo.outputPath("gutter-arrival-light-short.png"),
+    });
+
+    // Clicking the arrival item opens the plugin destination and dismisses the callout.
+    await activeCallout
+      .getByRole("button", {
+        name: /^Task: Task: Review arrival preview motion polish by /,
+      })
+      .click();
+    await expect(page.locator("output")).toHaveText(
+      /^Opened thread task live-/,
+    );
+    await expect(activeCallout).toHaveCount(0);
+
+    // 2. Bounded preview arrival (multi-line + image attachment) in Dark mode.
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.getByRole("button", { name: "Arrive chat" }).click();
+    await virtuaIdle(page, history);
+    await page.getByRole("button", { name: "Arrive bounded" }).click();
+    await expect(activeCallout).toBeVisible();
+    await expect(
+      activeCallout.getByText("Release checklist and preview screenshots"),
+    ).toBeVisible();
+    await expect(
+      activeCallout.getByText(
+        "Attached light and dark captures for the gutter mark callout.",
+      ),
+    ).toBeVisible();
+    await expect(activeCallout.getByText("preview-frame.png")).toBeVisible();
+    await expect(activeCallout.locator("img")).toBeVisible();
+    await activeCallout.hover();
+    await page.screenshot({
+      path: testInfo.outputPath("gutter-arrival-dark-bounded.png"),
+    });
+    await page.keyboard.press("Escape");
+    await expect(activeCallout).toHaveCount(0);
+
+    // 3. Burst coalescing: 3 consecutive arrivals coalesce to newest 2 + "+1 earlier".
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.getByRole("button", { name: "Arrive chat" }).click();
+    await virtuaIdle(page, history);
+    await page.getByRole("button", { name: "Arrive burst" }).click();
+    await expect(activeCallout.getByText("+1 earlier")).toBeVisible();
+    await expect(activeCallout).toHaveCount(1);
+    await expect(
+      activeCallout.getByText("Task: First burst update in the seam"),
+    ).toHaveCount(0);
+    await expect(
+      activeCallout.getByText("Second burst update from another member"),
+    ).toBeVisible();
+    await expect(
+      activeCallout.getByText("Task: Third burst update with attachment"),
+    ).toBeVisible();
+
+    // Clicking the gutter mark pill dismisses the arrival callout and expands its tray.
+    const latestMark = history.locator("[data-gutter-side]").last();
+    await latestMark.click();
+    await expect(activeCallout).toHaveCount(0);
+    await expect(latestMark).toHaveAttribute("aria-expanded", "true");
+    await latestMark.click();
+    await expect(latestMark).toHaveAttribute("aria-expanded", "false");
+
+    // 4. Scrolled up: new gutter arrivals settle silently with 0px scroll jump.
+    await page.mouse.move(400, 320);
+    await wheel(page, -600, history);
+    await virtuaIdle(page, history);
+    const scrollBefore = await history.evaluate((el) => el.scrollTop);
+    await page
+      .getByRole("button", { name: "Arrive short" })
+      .evaluate((button) => button.click());
+    await virtuaIdle(page, history);
+    await expect(activeCallout).toHaveCount(0);
+    const scrollAfter = await history.evaluate((el) => el.scrollTop);
+    expect(scrollAfter).toBe(scrollBefore);
+  } finally {
+    await server.close();
+  }
+});
