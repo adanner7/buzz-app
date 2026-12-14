@@ -9,6 +9,7 @@ import { SoloRegionCard, visibleSoloRegions } from "./SoloRegions";
 import type { ChatIcon, ChatMenu } from "../../features/conversation/service";
 import type { ContributionReader } from "../../features/conversation/contracts";
 import { SoloChatMenuItems } from "./SoloChatMenu";
+import { MoveToSubmenu } from "./MoveToSubmenu";
 import { SoloChatName } from "./SoloChatName";
 import { ChannelMembersDialog } from "./ChannelMembersDialog";
 import { ConvertToChannel } from "../../features/solo/ConvertToChannel";
@@ -103,18 +104,10 @@ import {
   ContextMenuRoot,
   ContextMenuTrigger,
   createMenuHandle,
-  MenuGroup,
-  MenuGroupLabel,
   MenuIcon,
   MenuItem,
   MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
   MenuRoot,
-  MenuSubmenu,
-  MenuSubmenuPopup,
-  MenuSubmenuTrigger,
-  MenuSeparator,
 } from "../../shared/design-system/ui/Menu";
 import type { ChannelSummary } from "../../features/relay/contracts";
 import { useChannelRowMenu } from "./useChannelRowMenu";
@@ -130,9 +123,6 @@ import { clientMetrics } from "../../features/developer/client-metrics";
 import {
   BellIcon,
   BellSlashIcon,
-  ChatCircleIcon,
-  FolderSimpleIcon,
-  MinusIcon,
   PlusIcon,
   XIcon,
 } from "../../shared/design-system/icons";
@@ -1877,128 +1867,39 @@ export function ChannelInventory({
         </SoloChatMenuItems>,
       );
     }
-    if (preferences.starWritable && !regions.managed.has(channel.id)) {
-      const currentSectionId = sectionKey.startsWith("group:")
-        ? sectionKey.slice("group:".length)
-        : undefined;
-      const starred = sectionKey === "starred";
-      const home = sidebarHome(channel);
+    if (preferences.starWritable && !regions.managed.has(channel.id))
       actions.push(
-        <MenuSubmenu key="move-channel">
-          <MenuSubmenuTrigger>
-            <MenuIcon>
-              <FolderSimpleIcon size={14} />
-            </MenuIcon>
-            Move to…
-          </MenuSubmenuTrigger>
-          <MenuSubmenuPopup
-            aria-label={`Move ${channel.name} to workspace`}
-            // The root restores by channel identity after relocation;
-            // a nested popup must not refocus its retired trigger.
-            finalFocus={false}
-          >
-            <MenuGroup>
-              <MenuGroupLabel>Move to…</MenuGroupLabel>
-            </MenuGroup>
-            <MenuRadioGroup
-              value={
-                starred
-                  ? "starred"
-                  : currentSectionId
-                    ? `group:${currentSectionId}`
-                    : home
-              }
-              onValueChange={(destination) => {
-                if (destination === "starred")
-                  void setChannelStar(channel.id, !starred, surface);
-                else {
-                  const groupId = destination.startsWith("group:")
-                    ? destination.slice("group:".length)
-                    : undefined;
-                  void assignGroup(
-                    channel.id,
-                    groupId === currentSectionId ? undefined : groupId,
-                    surface,
-                  );
-                }
-              }}
-            >
-              <MenuRadioItem value="starred" closeOnClick={false}>
-                <MenuIcon>★</MenuIcon>
-                Favorites
-              </MenuRadioItem>
-              {preferences.data?.sections.map((group) => (
-                <MenuRadioItem
-                  key={group.id}
-                  disabled={!placementWritable}
-                  value={`group:${group.id}`}
-                  closeOnClick={false}
-                >
-                  <MenuIcon>
-                    {group.icon ? (
-                      <SidebarGroupIcon icon={group.icon} session={queries} />
-                    ) : (
-                      <FolderSimpleIcon size={14} />
-                    )}
-                  </MenuIcon>
-                  {group.name}
-                </MenuRadioItem>
-              ))}
-              <MenuRadioItem
-                value={home}
-                closeOnClick={false}
-                disabled={!placementWritable}
-              >
-                <MenuIcon>
-                  <ChatCircleIcon size={14} />
-                </MenuIcon>
-                {sections.find((section) => section.key === home)?.title ??
-                  "Unfiled"}
-              </MenuRadioItem>
-            </MenuRadioGroup>
-            <MenuSeparator />
-            <MenuItem
-              disabled={!preferences.sectionCreationWritable}
-              onClick={() => {
-                if (surface) {
-                  surface.close(() => false);
-                  requestAnimationFrame(() => {
-                    if (
-                      mounted.current &&
-                      !surface.signal?.aborted &&
-                      queries.sidebarPreferences.sectionCreationWritable &&
-                      relay.snapshot().session === queries
-                    )
-                      setCreatingFor({ channel, surface });
-                  });
-                } else pendingCreate.current = channel;
-              }}
-            >
-              <MenuIcon>
-                <PlusIcon size={14} />
-              </MenuIcon>
-              Create new…
-            </MenuItem>
-            {(starred || currentSectionId) && (
-              <MenuItem
-                closeOnClick={false}
-                disabled={!starred && !placementWritable}
-                onClick={() => {
-                  if (starred) void setChannelStar(channel.id, false, surface);
-                  else void assignGroup(channel.id, undefined, surface);
-                }}
-              >
-                <MenuIcon>
-                  <MinusIcon size={14} />
-                </MenuIcon>
-                Remove from{" "}
-                {sections.find((section) => section.key === sectionKey)?.title}
-              </MenuItem>
-            )}
-          </MenuSubmenuPopup>
-        </MenuSubmenu>,
+        <MoveToSubmenu
+          key="move-channel"
+          session={queries}
+          channelId={channel.id}
+          channelName={channel.name}
+          // The root restores by channel identity after relocation;
+          // a nested popup must not refocus its retired trigger.
+          finalFocus={false}
+          closeOnClick={false}
+          onStar={(starred) =>
+            void setChannelStar(channel.id, starred, surface)
+          }
+          onAssign={(sectionId) =>
+            void assignGroup(channel.id, sectionId, surface)
+          }
+          onCreate={() => {
+            if (surface) {
+              surface.close(() => false);
+              requestAnimationFrame(() => {
+                if (
+                  mounted.current &&
+                  !surface.signal?.aborted &&
+                  queries.sidebarPreferences.sectionCreationWritable &&
+                  relay.snapshot().session === queries
+                )
+                  setCreatingFor({ channel, surface });
+              });
+            } else pendingCreate.current = channel;
+          }}
+        />,
       );
-    }
     const muteable =
       queries.sidebarPreferences.muteWritable && !!preferences.data;
     const readable = queries.unread.sync().capability === "frontier-sync";

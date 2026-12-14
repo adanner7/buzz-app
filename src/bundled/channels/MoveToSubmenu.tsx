@@ -1,0 +1,149 @@
+import { useSyncExternalStore } from "react";
+import type { RelaySession } from "../../features/relay/session";
+import { workspaceSectionOrder } from "../../features/relay/sidebar-preferences";
+import {
+  MenuIcon,
+  MenuItem,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuSubmenu,
+  MenuSubmenuPopup,
+  MenuSubmenuTrigger,
+} from "../../shared/design-system/ui/Menu";
+import {
+  Cube3dSphereIcon,
+  MinusIcon,
+  PlusIcon,
+} from "../../shared/design-system/icons";
+import { SidebarGroupIcon } from "./SidebarGroupIcon";
+import { SidebarStarIcon } from "./SidebarStarIcon";
+
+const FAVORITES = "starred";
+
+/**
+ * The one "Move to" submenu for a conversation, in every menu that files it.
+ * Favorites and workspaces are exclusive placements; the fill marks where the
+ * chat visibly is. The overflow home has no row: "Remove from" is the way out.
+ */
+export function MoveToSubmenu({
+  session,
+  channelId,
+  channelName,
+  onStar,
+  onAssign,
+  onCreate,
+  closeOnClick = true,
+  finalFocus,
+}: {
+  session: RelaySession;
+  channelId: string;
+  channelName: string;
+  onStar(starred: boolean): void;
+  /** Without a section id, the conversation returns to its home section. */
+  onAssign(sectionId?: string): void;
+  onCreate(): void;
+  /** Hosts that relocate the row and restore focus themselves keep it open. */
+  closeOnClick?: boolean;
+  finalFocus?: false;
+}) {
+  const preferences = session.sidebarPreferences;
+  const snapshot = useSyncExternalStore(
+    preferences.subscribe,
+    preferences.snapshot,
+    preferences.snapshot,
+  );
+  const data = snapshot.data;
+  // Workspaces read in the sidebar's own order, never a second ordering.
+  const byKey = new Map(
+    (data?.sections ?? []).map((group) => [`group:${group.id}`, group]),
+  );
+  const workspaces = workspaceSectionOrder(data).flatMap((key) => {
+    const group = byKey.get(key);
+    return group ? [group] : [];
+  });
+  const starred = !!data?.starred.includes(channelId);
+  // The menu describes where the chat visibly is: a favorite shows in
+  // Favorites, so no workspace is current and picking any one moves it there.
+  const current = starred
+    ? undefined
+    : workspaces.find((group) => group.id === data?.assignments?.[channelId]);
+  const placementWritable =
+    preferences.writable && preferences.starWritable && !!data;
+  return (
+    <MenuSubmenu>
+      <MenuSubmenuTrigger>
+        <MenuIcon>
+          <Cube3dSphereIcon size={14} />
+        </MenuIcon>
+        Move to
+      </MenuSubmenuTrigger>
+      <MenuSubmenuPopup
+        aria-label={`Move ${channelName} to workspace`}
+        {...(finalFocus === false ? { finalFocus } : {})}
+      >
+        <MenuRadioGroup
+          value={starred ? FAVORITES : (current?.id ?? "")}
+          onValueChange={(value: string) => {
+            if (value === FAVORITES) {
+              if (!starred) onStar(true);
+            } else if (starred || value !== current?.id) onAssign(value);
+          }}
+        >
+          <MenuRadioItem
+            value={FAVORITES}
+            selection="highlight"
+            closeOnClick={closeOnClick}
+            disabled={!preferences.starWritable || !data}
+          >
+            <MenuIcon>
+              <SidebarStarIcon />
+            </MenuIcon>
+            Favorites
+          </MenuRadioItem>
+          <MenuSeparator />
+          {workspaces.map((group) => (
+            <MenuRadioItem
+              key={group.id}
+              value={group.id}
+              selection="highlight"
+              closeOnClick={closeOnClick}
+              disabled={!placementWritable}
+            >
+              <MenuIcon>
+                {group.icon ? (
+                  <SidebarGroupIcon icon={group.icon} session={session} />
+                ) : (
+                  <Cube3dSphereIcon size={14} />
+                )}
+              </MenuIcon>
+              {group.name}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+        {workspaces.length > 0 && <MenuSeparator />}
+        <MenuItem
+          disabled={!preferences.sectionCreationWritable}
+          onClick={onCreate}
+        >
+          <MenuIcon>
+            <PlusIcon size={14} />
+          </MenuIcon>
+          Create new…
+        </MenuItem>
+        {(starred || current) && (
+          <MenuItem
+            closeOnClick={closeOnClick}
+            disabled={starred ? !preferences.starWritable : !placementWritable}
+            onClick={() => (starred ? onStar(false) : onAssign())}
+          >
+            <MenuIcon>
+              <MinusIcon size={14} />
+            </MenuIcon>
+            Remove from {starred ? "Favorites" : current?.name}
+          </MenuItem>
+        )}
+      </MenuSubmenuPopup>
+    </MenuSubmenu>
+  );
+}
