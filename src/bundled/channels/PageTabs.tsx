@@ -1015,7 +1015,7 @@ export function PageTabs({
                           primaryChannel &&
                           secondary.canOpenConversation(primaryChannel.id) ? (
                             <HeldReplies key={JSON.stringify(primaryTarget)}>
-                              <LayerAddressContext.Provider
+                              <LayerAddressContext
                                 value={body ? address : undefined}
                               >
                                 <ConversationReader
@@ -1119,7 +1119,7 @@ export function PageTabs({
                                     )
                                   }
                                 />
-                              </LayerAddressContext.Provider>
+                              </LayerAddressContext>
                             </HeldReplies>
                           ) : (
                             <p role="status" className={styles.empty}>
