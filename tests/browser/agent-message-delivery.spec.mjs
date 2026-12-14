@@ -329,7 +329,7 @@ test("keeps immutable intent, checks applied caller access and keeps uncertain w
     await host.drain();
     const postOnly = await host.status("post-only");
     const noWake = await refusal(() => host.wake("post-only", "delivered"));
-    const crash = await refusal(() => host.wake("act", "delivered", true));
+    const crash = await host.wake("act", "delivered", true);
     host.restart();
     const recovered = await host.status("act");
     const retry = await host.wake("act", "delivered");
@@ -360,7 +360,7 @@ test("keeps immutable intent, checks applied caller access and keeps uncertain w
     isolated: { status: "unknown" },
     postOnly: { status: "confirmed" },
     noWake: "Wake does not match the queued message",
-    crash: "Wake result lost",
+    crash: { status: "unknown" },
     recovered: { status: "confirmed", wakeStatus: "unknown" },
     retry: { status: "unknown" },
     revoked: { status: "refused" },

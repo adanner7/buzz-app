@@ -1158,7 +1158,7 @@ pub(crate) async fn app_agent_post_message(
     identity: MessageIdentity,
     signed: Value,
 ) -> Result<&'static str, String> {
-    let event: nostr::Event =
+    let event: nostr::event::Event =
         serde_json::from_value(signed.clone()).map_err(|_| "Invalid queued agent message")?;
     if event.kind.as_u16() != 9 || event.pubkey.to_hex() != identity.pubkey {
         return Err("Invalid queued agent message".into());
@@ -1172,16 +1172,25 @@ pub(crate) async fn app_agent_post_message(
     if agent.owner != identity.owner {
         return Err("Agent ownership changed".into());
     }
-    let outcome = evidence
+    Ok(queued_post(&agent, &key, evidence, signed).await)
+}
+
+async fn queued_post(
+    agent: &AppAgent,
+    key: &Secret,
+    evidence: Admission,
+    signed: Value,
+) -> &'static str {
+    evidence
         .run(true, async {
-            match post_receipt(&agent, &key, evidence.header(), signed).await {
+            match post_receipt(agent, key, evidence.header(), signed).await {
                 Ok(_) => Ok("confirmed"),
                 Err(PostError::Refused(_)) => Ok("refused"),
                 Err(PostError::Uncertain(_)) => Ok("unknown"),
             }
         })
-        .await;
-    Ok(outcome.unwrap_or("unknown"))
+        .await
+        .unwrap_or("unknown")
 }
 
 async fn confirmed_post(
@@ -2458,9 +2467,10 @@ mod tests {
     /// request it read.
     async fn answer_once(
         status: &'static str,
-        body: &'static str,
+        body: impl Into<String>,
     ) -> (String, tokio::task::JoinHandle<String>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let body = body.into();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let served = tokio::spawn(async move {
@@ -2514,6 +2524,51 @@ mod tests {
             protection: None,
             protection_revision: 0,
         }
+    }
+
+    #[tokio::test]
+    async fn queued_post_replays_the_signed_message_and_requires_an_exact_receipt() {
+        let tokens = AgentTokens::unconfigured();
+        let key = Secret::generate().unwrap();
+        let agent = agent_at("wss://relay.example".into(), &key);
+        let signed = agent
+            .sign(
+                &key,
+                9,
+                "Saved post".into(),
+                vec![vec!["h".into(), "example".into()]],
+            )
+            .unwrap();
+        let stamp = tokens.stamp(&agent.pubkey, &agent.relay).unwrap();
+        let receipt = serde_json::json!({"accepted": true, "event_id": signed["id"]}).to_string();
+        let (origin, read) = answer_once("200 OK", receipt).await;
+        let relay = AppAgent {
+            relay: origin,
+            ..agent.clone()
+        };
+        let admission = tokens.authorize(&agent, &key, stamp).await.unwrap();
+        assert_eq!(
+            queued_post(&relay, &key, admission, signed.clone()).await,
+            "confirmed"
+        );
+        let request = read.await.unwrap();
+        let (_, body) = request.split_once("\r\n\r\n").unwrap();
+        assert_eq!(serde_json::from_str::<Value>(body).unwrap(), signed);
+        let event: nostr::event::Event = serde_json::from_str(body).unwrap();
+        event.verify().unwrap();
+        assert_eq!(event.pubkey.to_hex(), key.pubkey());
+
+        let (origin, read) = answer_once("200 OK", r#"{"accepted":true,"event_id":"wrong"}"#).await;
+        let relay = AppAgent {
+            relay: origin,
+            ..agent.clone()
+        };
+        let admission = tokens.authorize(&agent, &key, stamp).await.unwrap();
+        assert_eq!(
+            queued_post(&relay, &key, admission, signed).await,
+            "unknown"
+        );
+        read.await.unwrap();
     }
 
     /// Serves `body` as `mime` once, and returns the response to a GET of `path`.

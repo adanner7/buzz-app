@@ -2,8 +2,13 @@ import { bytesToHex } from "nostr-tools/utils";
 import type { BuzzClient } from "../../buzz-mcp/client";
 import type { AddedTool } from "../../buzz-mcp/session-tools";
 import type { RelayEvent } from "../relay/events";
-import { MAX_CONTENT_BYTES, bytes } from "./catalog-envelope";
-import { AGENT_KEY, type AgentKey } from "./membership";
+import type { AgentKey } from "./membership";
+import {
+  messageRoute,
+  messageText,
+  messageTemplate,
+  type MessageRoute,
+} from "./message-delivery-intent";
 import type { AgentEventTemplate } from "./native";
 import type { AgentWake, Agents } from "./types";
 import { messageJournal } from "./message-delivery-storage";
@@ -41,19 +46,12 @@ type Operation = Readonly<{
   plugin: string;
   caller: AgentKey;
 }>;
-type Route = Readonly<{
-  channel: string;
-  root: string | undefined;
-  replyTo: string | undefined;
-  wake: AgentKey | undefined;
-}>;
-
 export type MessageDeliveryRow = Readonly<{
   key: [string, string, AgentKey, string];
   partition: string;
   pending?: string;
   digest: string;
-  route: Route;
+  route: MessageRoute;
   text?: string;
   signed?: RelayEvent;
   attempted?: true;
@@ -62,7 +60,11 @@ export type MessageDeliveryRow = Readonly<{
 
 type LocalAccess = "allowed" | "denied" | "unknown";
 type DeliveryHost = Readonly<{
-  access(operation: Operation, route: Route, admission?: true): LocalAccess;
+  access(
+    operation: Operation,
+    route: MessageRoute,
+    admission?: true,
+  ): LocalAccess;
   sign(operation: Operation, template: AgentEventTemplate): Promise<RelayEvent>;
   post(
     operation: Operation,
@@ -78,64 +80,14 @@ const operationKey = (
     throw new Error("Invalid message operation ID");
   return [operation.partition, operation.plugin, operation.caller, id];
 };
-const hex = /^[0-9a-f]{64}$/;
-function optionalId(value: unknown, pattern: RegExp) {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || !pattern.test(value))
-    throw new Error("Invalid message delivery intent");
-  return value;
-}
-
-function messageRoute(input: QueueAgentMessage): Route {
-  const { channel } = input;
-  if (typeof channel !== "string" || !channel || channel.length > 128)
-    throw new Error("Invalid message channel");
-  const root = optionalId(input.root, hex);
-  const replyTo = optionalId(input.replyTo, hex);
-  if (replyTo && (!root || replyTo === root))
-    throw new Error("A nested reply needs a different thread root");
-  return { channel, root, replyTo, wake: optionalId(input.wake, AGENT_KEY) };
-}
-
-function messageText({ text }: QueueAgentMessage) {
-  if (
-    typeof text !== "string" ||
-    !text.trim() ||
-    bytes(text) > MAX_CONTENT_BYTES
-  )
-    throw new Error("Invalid message text");
-  return text;
-}
-
-function template(row: MessageDeliveryRow): AgentEventTemplate {
-  const { channel, root, replyTo } = row.route;
-  if (row.text === undefined) throw new Error("Queued message has no text");
-  return {
-    kind: 9,
-    content: row.text,
-    tags: [
-      ["h", channel],
-      ["audience", "agents"],
-      // Distinct operations can have identical text and timestamps.
-      ["client-id", row.digest],
-      ...(root
-        ? [
-            ["e", root, "", "root"],
-            ["e", replyTo ?? root, "", "reply"],
-          ]
-        : []),
-    ],
-  };
-}
-
 type WakeDelivery = Readonly<{
   recipient: AgentKey;
   wake: AgentWake;
-  run(route: Route): ReturnType<Agents["wake"]>;
+  run(route: MessageRoute): ReturnType<Agents["wake"]>;
   check(): void;
 }>;
 
-function sameWake(route: Route, { recipient, wake }: WakeDelivery) {
+function sameWake(route: MessageRoute, { recipient, wake }: WakeDelivery) {
   const thread = route.replyTo ?? route.root;
   return (
     route.wake === recipient &&
@@ -144,6 +96,9 @@ function sameWake(route: Route, { recipient, wake }: WakeDelivery) {
     wake.topLevel === (thread ? undefined : true)
   );
 }
+
+const canClaimWake = ({ status, wakeStatus }: AgentMessageReceipt) =>
+  status === "confirmed" && wakeStatus === "pending";
 
 export class AgentMessageOutbox {
   private readonly draining = new Set<string>();
@@ -179,7 +134,7 @@ export class AgentMessageOutbox {
 
   private async prepare(operation: Operation, row: MessageDeliveryRow) {
     const signed =
-      row.signed ?? (await this.host.sign(operation, template(row)));
+      row.signed ?? (await this.host.sign(operation, messageTemplate(row)));
     const saved = await messageJournal().change(row.key, (current) => {
       if (current?.receipt.status !== "queued" || current.digest !== row.digest)
         return current;
@@ -188,28 +143,31 @@ export class AgentMessageOutbox {
     return saved?.signed?.id === signed.id ? signed : undefined;
   }
 
+  private pauseDelivery(
+    operation: Operation,
+    row: MessageDeliveryRow,
+    eventId = row.signed?.id,
+  ) {
+    switch (this.host.access(operation, row.route)) {
+      case "denied":
+        return this.finish(row, row.attempted ? "unknown" : "refused", eventId);
+      case "unknown":
+        return Promise.resolve();
+      case "allowed":
+        return undefined;
+    }
+  }
+
   private async deliver(row: MessageDeliveryRow) {
     const [partition, plugin, caller] = row.key;
     const operation = { partition, plugin, caller };
-    const access = this.host.access(operation, row.route);
-    if (access === "denied") {
-      await this.finish(
-        row,
-        row.attempted ? "unknown" : "refused",
-        row.signed?.id,
-      );
-      return;
-    }
-    if (access === "unknown") return;
+    const paused = this.pauseDelivery(operation, row);
+    if (paused) return paused;
     const signed = await this.prepare(operation, row);
     if (!signed) return;
     // The sign and journal write can outlive a roster or identity update.
-    const current = this.host.access(operation, row.route);
-    if (current === "denied") {
-      await this.finish(row, row.attempted ? "unknown" : "refused", signed.id);
-      return;
-    }
-    if (current === "unknown") return;
+    const pausedAfterSign = this.pauseDelivery(operation, row, signed.id);
+    if (pausedAfterSign) return pausedAfterSign;
     const status = await this.host
       .post(operation, signed)
       .catch(() => "unknown" as const);
@@ -268,30 +226,42 @@ export class AgentMessageOutbox {
     );
   }
 
+  private async claimWake(
+    key: MessageDeliveryRow["key"],
+    delivery: WakeDelivery,
+  ) {
+    let claimed = false;
+    const row = await messageJournal().change(key, (existing) => {
+      delivery.check();
+      if (!existing) return;
+      if (!sameWake(existing.route, delivery))
+        throw new Error("Wake does not match the queued message");
+      if (!canClaimWake(existing.receipt)) return existing;
+      claimed = true;
+      // A crash after this write may hide the only wake's outcome.
+      return {
+        ...existing,
+        receipt: { ...existing.receipt, wakeStatus: "unknown" },
+      };
+    });
+    return { row, claimed };
+  }
+
   async wake(
     operation: Operation,
     id: string,
     delivery: WakeDelivery,
   ): Promise<Readonly<{ status: WakeStatus }>> {
     const key = operationKey(operation, id);
-    let claimed = false;
-    const row = await messageJournal().change(key, (existing) => {
-      delivery.check();
-      if (!existing) return;
-      const { route, receipt } = existing;
-      if (!sameWake(route, delivery))
-        throw new Error("Wake does not match the queued message");
-      if (receipt.status !== "confirmed" || receipt.wakeStatus !== "pending")
-        return existing;
-      claimed = true;
-      // This is the only handoff claim. A crash may hide its outcome.
-      return { ...existing, receipt: { ...receipt, wakeStatus: "unknown" } };
-    });
+    const { row, claimed } = await this.claimWake(key, delivery);
     if (!claimed || !row)
       return { status: row?.receipt.wakeStatus ?? "unknown" };
-    const outcome = await delivery.run(row.route);
+    const outcome = await delivery
+      .run(row.route)
+      .catch(() => ({ status: "unknown" as const }));
+    if (outcome.status === "unknown") return outcome;
     await messageJournal().change(key, (current) =>
-      current?.digest === row.digest && current.receipt.wakeStatus === "unknown"
+      current?.digest === row.digest
         ? {
             ...current,
             receipt: { ...current.receipt, wakeStatus: outcome.status },

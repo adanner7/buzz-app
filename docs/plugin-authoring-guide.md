@@ -161,7 +161,8 @@ is slow.
 
 Call `queueMessage({ operationId, channel, root?, replyTo?, text, wake? })`.
 The caller must have locally verified posting permission. Use `root` for a
-thread and `replyTo` for a nested reply within that thread. The host saves
+thread and `replyTo` for a nested reply within that thread. Text can be up to
+32 KiB in UTF-8. The host saves
 that route and the optional recipient's agent key. It rechecks posting
 permission when it delivers and submits the same signed event on recovery.
 The host returns after the local journal commits. Reuse the same ID for a
