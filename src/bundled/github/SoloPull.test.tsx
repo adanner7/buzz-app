@@ -253,7 +253,7 @@ it("gives agents a github_link_pr tool for the Solo chat they work in", async ()
   );
 });
 
-it("stops claiming GitHub links for its panel while all links open in the browser", () => {
+it("stops claiming GitHub links for its panels while all links open in the browser", () => {
   const register = vi.fn();
   apply({
     host: {},
@@ -272,10 +272,13 @@ it("stops claiming GitHub links for its panel while all links open in the browse
   } as never);
   const panel = (id: string) =>
     register.mock.calls.find(([entry]) => entry.id === id)?.[0];
+  const file = "https://github.com/block/buzz-app/blob/main/README.md#L1-L3";
   expect(panel("object").matches(pull)).toBe(true);
+  expect(panel("code").matches(file)).toBe(true);
   setOpenLinksInBrowser(true);
   try {
     expect(panel("object").matches(pull)).toBe(false);
+    expect(panel("code").matches(file)).toBe(false);
   } finally {
     setOpenLinksInBrowser(false);
   }

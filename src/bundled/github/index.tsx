@@ -202,7 +202,10 @@ export const apply: PluginModule["apply"] = (ctx) => {
       icon: () => <FileCodeIcon size={16} />,
     },
     deferUntilShown: true,
-    matches: (target) => openGitHubLinksInBuzz() && !!parseCodeLink(target),
+    matches: (target) =>
+      !openLinksInBrowser() &&
+      openGitHubLinksInBuzz() &&
+      !!parseCodeLink(target),
     component: (props: PanelProps) => <CodePanel {...props} reader={code} />,
   });
   ctx.conversation.registerChatMenu(({ session, channelId }) => (
