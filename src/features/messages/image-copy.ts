@@ -27,17 +27,17 @@ function encodeImageAsPng(image: HTMLImageElement): Promise<Blob> {
   });
 }
 
-/** `image`, or the full `source` when `image` shows a smaller copy of it. */
+/** `image`, or the full `source` when `image` shows a smaller copy of it or
+ * is still loading `source`. */
 async function fullImage(
   image: HTMLImageElement,
   source: string | undefined,
 ): Promise<HTMLImageElement> {
   if (!source) return image;
-  if (new URL(source, document.baseURI).href === image.src) {
-    // The stage may still be loading the original it just switched to.
-    if (!image.complete) await image.decode();
+  // A pending src isn't complete even where `decode()` resolves for the file
+  // still drawn (Gecko), so only a loaded element is reused.
+  if (new URL(source, document.baseURI).href === image.src && image.complete)
     return image;
-  }
   const full = new Image();
   full.referrerPolicy = "no-referrer";
   full.crossOrigin = "anonymous";

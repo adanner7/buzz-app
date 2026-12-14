@@ -7,8 +7,9 @@ import {
 } from "react";
 import { useStageChanges } from "./use-stage-changes";
 
-/** Long edges of the relay's medium and large variants. A relay never
- * upscales: a variant whose file is smaller is the original's own bytes. */
+/** Long edges of the relay's medium and large variants. A variant of any other
+ * size is the original's own bytes: smaller because a relay never upscales,
+ * larger when the original is served in its place. */
 const VARIANT_EDGES = [1280, 2560];
 
 type Detail = {
@@ -150,7 +151,7 @@ function measured(
   const { naturalWidth: width, naturalHeight: height } = element;
   if (!width || !height) return detail;
   const fit = Math.min(bounds.width / width, bounds.height / height);
-  const complete = Math.max(width, height) < (VARIANT_EDGES[detail.shown] ?? 0);
+  const complete = Math.max(width, height) !== VARIANT_EDGES[detail.shown];
   // At fit only medium steps up; large covers a fitted stage.
   const upscaled =
     detail.shown === 0 && fit * (window.devicePixelRatio || 1) > 1;

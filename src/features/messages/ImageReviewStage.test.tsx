@@ -1355,13 +1355,19 @@ it("steps up to large when the display gets denser after opening", async () => {
   await waitFor(() => expect(shown()).toBe("large"));
 });
 
-it("keeps a medium image that fits the stage, and one smaller than the variant even when zoomed", async () => {
-  vi.stubGlobal("devicePixelRatio", 1);
-  const { image, reads, shown } = stubVariants({ medium: [800, 640] });
-  fireEvent.load(image);
-  press(image, { x: 500, y: 400 });
-  expect(percent()).not.toBe("100%");
-  await act(async () => {});
-  expect(shown()).toBe("medium");
-  expect(reads).toEqual([]);
-});
+it.each([
+  ["smaller", [800, 640]],
+  ["larger", [4000, 3200]],
+] as const)(
+  "keeps a medium that fits the stage and is %s than the variant, even when zoomed",
+  async (_, medium) => {
+    vi.stubGlobal("devicePixelRatio", 1);
+    const { image, reads, shown } = stubVariants({ medium: [...medium] });
+    fireEvent.load(image);
+    press(image, { x: 500, y: 400 });
+    expect(percent()).not.toBe("100%");
+    await act(async () => {});
+    expect(shown()).toBe("medium");
+    expect(reads).toEqual([]);
+  },
+);
