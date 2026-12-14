@@ -1268,3 +1268,53 @@ it("keeps another reminder's handoff as saved when one running beside it settles
     await f.ctx.fiber.dispose();
   }
 });
+
+it("keeps a reminder running beside one that settles onto another copy's edit settling as its own", async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const { disk: shared, open } = sharedFiles();
+  const a = gate();
+  const c = gate();
+  const f = await setup({ identities: [echo], storage: open() });
+  const saved = () => JSON.parse(shared.get(record) ?? "{}");
+  try {
+    f.run.mockImplementation(async ({ trigger }) => {
+      if (trigger.type === "timer")
+        await (trigger.slug === "watch/a" ? a : c).promise;
+    });
+    await f.service.save(bot, {
+      attentionEnabled: true,
+      attention: {
+        "interest/other": { type: "interest", instructions: "Also." },
+        "watch/a": timer,
+        "watch/b": { ...timer, interval_secs: 3_600 },
+        "watch/c": { ...timer, interest_id: "other" },
+      } as never,
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(f.run).toHaveBeenCalledTimes(2));
+    const theirs = saved();
+    theirs.attention["watch/b"].value.enabled = false;
+    shared.set(record, JSON.stringify(theirs));
+    a.resolve();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(f.service.find(bot)?.attention["watch/b"]?.value).toMatchObject({
+      enabled: false,
+    });
+    expect(f.service.find(bot)?.timers["watch/c"]?.delivery).toBe(
+      "handing-off",
+    );
+    c.resolve();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(saved().attention["watch/b"].value.enabled).toBe(false);
+    expect(saved().timers["watch/c"]).toEqual({
+      armedAt: 1_000,
+      nextDue: 1_120,
+      used: 1,
+    });
+    expect(f.service.find(bot)?.timers["watch/c"]?.delivery).toBeUndefined();
+  } finally {
+    a.resolve();
+    c.resolve();
+    await f.ctx.fiber.dispose();
+  }
+});
