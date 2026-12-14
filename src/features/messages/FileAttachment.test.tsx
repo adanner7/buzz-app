@@ -217,29 +217,132 @@ it("keeps preview, a plugin's action and native download as separate keyboard ac
   expect(await screen.findByText("Saved to Downloads")).toBeInTheDocument();
 });
 
-it("says in a toast when a renderer's copy fails, keeping the button's name", async () => {
+const notesAttachment = {
+  url: "https://relay.test/file",
+  kind: "file" as const,
+  name: "notes.md",
+};
+
+it.each([
+  ["rejects", () => Promise.reject(new Error("unreadable"))],
+  ["resolves to something other than text", () => Promise.resolve(undefined)],
+])(
+  "says in a toast when a renderer's copy %s, keeping the button's name",
+  async (_case, copy) => {
+    render(
+      <FileAttachment
+        attachment={notesAttachment}
+        source={nativeSource}
+        onOpenLink={() => false}
+        onPreview={() => {}}
+        action={{
+          label: "Copy text",
+          icon: <span />,
+          copy: copy as unknown as () => Promise<string>,
+        }}
+      />,
+      { wrapper: ToastProvider },
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Copy text" }));
+    expect(await screen.findByText("Couldn’t copy. Try again.")).toBeVisible();
+    expect(writeClipboardText).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Copy text" })).toBeEnabled();
+  },
+);
+
+it("writes a synchronous copy during the click, before anything is awaited", () => {
+  vi.mocked(writeClipboardText).mockResolvedValue(undefined);
   render(
     <FileAttachment
-      attachment={{
-        url: "https://relay.test/file",
-        kind: "file",
-        name: "notes.md",
-      }}
+      attachment={notesAttachment}
+      source={nativeSource}
+      onOpenLink={() => false}
+      onPreview={() => {}}
+      action={{ label: "Copy text", icon: <span />, copy: () => "# Notes" }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Copy text" }));
+  expect(writeClipboardText).toHaveBeenCalledExactlyOnceWith("# Notes");
+});
+
+it("holds the card's buttons and refuses presses from a copy's start until its check reverts", async () => {
+  vi.useFakeTimers();
+  vi.mocked(writeClipboardText).mockResolvedValue(undefined);
+  let finish: (text: string) => void = () => {};
+  render(
+    <FileAttachment
+      attachment={notesAttachment}
       source={nativeSource}
       onOpenLink={() => false}
       onPreview={() => {}}
       action={{
         label: "Copy text",
         icon: <span />,
-        copy: () => Promise.reject(new Error("unreadable")),
+        copy: () => new Promise<string>((resolve) => (finish = resolve)),
       }}
     />,
+  );
+  const button = screen.getByRole("button", { name: "Copy text" });
+  expect(button).not.toHaveAttribute("data-copy-holding");
+  fireEvent.click(button);
+  expect(button).toHaveAttribute("data-copy-holding", "true");
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  await act(async () => finish("# Notes"));
+  expect(screen.getByText("Copied")).toBeInTheDocument();
+  expect(button).toHaveAttribute("data-copy-holding", "true");
+  expect(button).not.toHaveAttribute("aria-disabled", "true");
+  await act(async () => {
+    vi.advanceTimersByTime(1500);
+  });
+  expect(button).not.toHaveAttribute("data-copy-holding");
+  expect(button).not.toHaveAttribute("aria-disabled", "true");
+});
+
+it("drops a slow copy once its card is gone and another file was copied", async () => {
+  vi.mocked(writeClipboardText).mockResolvedValue(undefined);
+  let finishAlpha: (text: string) => void = () => {};
+  const card = (name: string, copy: () => Promise<string>) => (
+    <FileAttachment
+      attachment={{ ...notesAttachment, name }}
+      source={nativeSource}
+      onOpenLink={() => false}
+      onPreview={() => {}}
+      action={{ label: `Copy ${name}`, icon: <span />, copy }}
+    />
+  );
+  const alpha = render(
+    card(
+      "alpha.md",
+      () => new Promise<string>((resolve) => (finishAlpha = resolve)),
+    ),
     { wrapper: ToastProvider },
   );
-  await userEvent.click(screen.getByRole("button", { name: "Copy text" }));
-  expect(await screen.findByText("Couldn’t copy. Try again.")).toBeVisible();
-  expect(writeClipboardText).not.toHaveBeenCalled();
-  expect(screen.getByRole("button", { name: "Copy text" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Copy alpha.md" }));
+  alpha.unmount();
+  render(
+    card("beta.md", async () => "beta"),
+    { wrapper: ToastProvider },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Copy beta.md" }));
+  expect(await screen.findByText("Copied")).toBeInTheDocument();
+  await act(async () => finishAlpha("alpha"));
+  expect(vi.mocked(writeClipboardText).mock.calls).toEqual([["beta"]]);
+  expect(screen.queryByText("Couldn’t copy. Try again.")).toBeNull();
+});
+
+it("calls a renderer's onClick without the host's click event", () => {
+  const onClick = vi.fn();
+  render(
+    <FileAttachment
+      attachment={notesAttachment}
+      source={nativeSource}
+      onOpenLink={() => false}
+      onPreview={() => {}}
+      action={{ label: "Show files", icon: <span />, onClick }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Show files" }));
+  expect(onClick).toHaveBeenCalledExactlyOnceWith();
 });
 
 it("keeps preview and download when a renderer's action icon throws", () => {

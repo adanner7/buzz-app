@@ -169,7 +169,8 @@ export function FileAttachment({
           {/* Out of a copied selection too, with any status text inside. */}
           <span className={styles.filePreviewActions} data-copy-skip>
             {extra && (
-              // A renderer's button can only break itself.
+              // A renderer's icon or copy() can only break itself. An error
+              // boundary does not see an onClick that throws.
               <ContributionBoundary fallback={null} resetIdentity={extra}>
                 <ExtraAction action={extra} />
               </ContributionBoundary>
@@ -304,12 +305,35 @@ export function FileAttachment({
   );
 }
 
+// Counts copies started by any card's renderer button, so a slow one can tell
+// a newer copy has begun elsewhere.
+let latestActionCopy = 0;
+
 /** A renderer's button on a preview card. The host writes and confirms a
  * copy itself, so every file card confirms it the same way. */
 function ExtraAction({ action }: { action: FileCardAction }) {
   const { copied, pending, copy, status } = useCopyFeedback();
   const notify = useToastNotification();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const text = action.copy;
+  const copyText = text
+    ? () => {
+        // A slow copy must not land after the card is gone or a newer copy
+        // began: the clipboard would hold text the user no longer asked for.
+        const request = ++latestActionCopy;
+        const current = () => mounted.current && request === latestActionCopy;
+        void copy(() => writeActionText(text, current)).then((result) => {
+          if (result === "failed" && current())
+            notify("Couldn’t copy. Try again.", "error");
+        });
+      }
+    : undefined;
   return (
     <>
       <IconButton
@@ -321,27 +345,27 @@ function ExtraAction({ action }: { action: FileCardAction }) {
         // Keeps the card's buttons in view from the press until the check
         // reverts, wherever the pointer goes. A refusal is a toast instead.
         data-copy-holding={pending || copied || undefined}
-        onClick={
-          text
-            ? () =>
-                void copy(() => writeActionText(text)).then((result) => {
-                  if (result === "failed")
-                    notify("Couldn’t copy. Try again.", "error");
-                })
-            : action.onClick
-        }
+        // The host's click event is not the renderer's to see.
+        onClick={copyText ?? (() => action.onClick?.())}
       />
       {text && status}
     </>
   );
 }
 
-function writeActionText(text: () => string | Promise<string>) {
+function writeActionText(
+  text: () => string | Promise<string>,
+  current: () => boolean,
+) {
   // Written at once when it can be, while the click still counts as the user's.
   const value = text();
-  return typeof value === "string"
-    ? writeClipboardText(value)
-    : value.then(writeClipboardText);
+  if (typeof value === "string") return writeClipboardText(value);
+  return value.then((resolved) => {
+    if (!current()) throw new Error("copy() was superseded");
+    if (typeof resolved !== "string")
+      throw new TypeError("copy() must resolve to a string");
+    return writeClipboardText(resolved);
+  });
 }
 
 // Marks this host as drawing `FileCardProps.action`.
