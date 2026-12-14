@@ -1499,6 +1499,7 @@ export function createRelaySession(
           relayAuthor: transport.relayAuthor,
           archiveAuthority: transport.archiveAuthority,
           channelIdentity: transport.channelIdentity,
+          membershipAuthority: transport.membershipAuthority,
           ...(transport.liveLag !== undefined
             ? { liveLag: transport.liveLag }
             : {}),
@@ -2282,13 +2283,17 @@ export function createRelaySession(
     const epoch = accessEpoch;
     const generation = liveGeneration;
     const cleared = cacheClearEpoch;
+    // NIP-MA: the channel's membership authority signs its roster, if any.
+    const signer =
+      channels.queries.get?.(channelId)?.membershipAuthority ??
+      transport.relayAuthor;
     const events = await requests.reader
       .read(
         [
           {
             kinds: [39002],
             consistency: "strong",
-            authors: [transport.relayAuthor],
+            authors: [signer],
             "#d": [channelId],
             limit: 1,
           },
@@ -2322,7 +2327,7 @@ export function createRelaySession(
       events.length !== 1 ||
       !roster ||
       roster.kind !== 39002 ||
-      roster.pubkey !== transport.relayAuthor ||
+      roster.pubkey !== signer ||
       !hasTag(roster, "d", channelId) ||
       coordinates?.length !== 1 ||
       coordinates[0]?.length !== 2
