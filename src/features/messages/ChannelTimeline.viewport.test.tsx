@@ -1,5 +1,5 @@
 import { setThreadTitlePresentation } from "./thread-title-preference";
-import { cloneElement, type ReactNode } from "react";
+import { cloneElement, useState, type ReactNode } from "react";
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import {
@@ -16,13 +16,19 @@ stubAvatarBrowserApis();
 import { Context } from "@deepseek-ai/cordis";
 import { PluginRuntime } from "../../plugins/runtime";
 import { ChannelTimeline } from "./ChannelTimeline";
+import type { MessageLinkOrigin } from "./MessageRow";
 import { PluginMarkdown } from "./PluginMarkdown";
 import { TypingIndicator } from "./TypingIndicator";
 import {
   ConversationHost,
   type ConversationHostServices,
 } from "../conversation/ConversationHost";
-import { PanelsService } from "../panels/service";
+import { ComposerScopeProvider } from "./composer-overlay";
+import {
+  panelOpening,
+  PanelsService,
+  type PanelOpening,
+} from "../panels/service";
 import styles from "./Messages.module.css";
 import { createRelaySession } from "../relay/session";
 import { writeView } from "../../shared/view-state";
@@ -624,7 +630,7 @@ it("wakes reading when the trailing card's layer scrolls", () => {
   expect(positioned).toHaveBeenCalled();
 });
 
-it("opens matching PluginMarkdown links from the trailing slot in the conversation host panel and opens desktop modified clicks in the browser", async () => {
+it("opens matching PluginMarkdown links from the trailing slot in the conversation view panel and opens desktop modified clicks in the browser", async () => {
   const { owner, updates, content } = activityFixture();
   const root = new Context();
   const runtime = new PluginRuntime(root, async () => ({
@@ -664,8 +670,10 @@ it("opens matching PluginMarkdown links from the trailing slot in the conversati
       open: async () => ({ status: "opened" as const }),
     } as unknown as ConversationHostServices["navigation"],
   };
-  try {
-    render(
+  function ChannelViewHarness() {
+    const [viewPanel, setViewPanel] = useState<PanelOpening>();
+    const PanelComponent = viewPanel?.panel.component;
+    return (
       <ConversationHost
         host={host}
         session={owner.session}
@@ -673,29 +681,55 @@ it("opens matching PluginMarkdown links from the trailing slot in the conversati
         channelId="alpha"
         channelName="Alpha"
       >
-        {({ onOpenLink, canOpenLink }) =>
-          cloneElement(content(updates(2)), {
-            scope,
-            onOpenLink,
-            canOpenLink,
-            trailing: {
-              restHeight: 124,
-              content: () => (
-                <PluginMarkdown content="[Issue #7](https://example.org/issues/7) [Issue #8](https://example.org/issues/8)" />
-              ),
-            },
-          })
-        }
-      </ConversationHost>,
+        {({ onOpenLink, canOpenLink }) => (
+          <ComposerScopeProvider local shown>
+            {cloneElement(content(updates(2)), {
+              scope,
+              onOpenLink: (url: string, origin?: MessageLinkOrigin) => {
+                const next = panelOpening(panels, "alpha", url, origin?.rootId);
+                if (next && origin?.view && origin.view.rootId === undefined) {
+                  setViewPanel(next);
+                  return true;
+                }
+                return onOpenLink(url, origin);
+              },
+              canOpenLink,
+              trailing: {
+                restHeight: 124,
+                content: () => (
+                  <PluginMarkdown content="[Issue #7](https://example.org/issues/7) [Issue #8](https://example.org/issues/8)" />
+                ),
+              },
+            })}
+            {viewPanel && PanelComponent && (
+              <section role="dialog" aria-label="Conversation view panel">
+                <PanelComponent
+                  target={viewPanel.target}
+                  close={() => setViewPanel(undefined)}
+                />
+                <button type="button" onClick={() => setViewPanel(undefined)}>
+                  Close
+                </button>
+              </section>
+            )}
+          </ComposerScopeProvider>
+        )}
+      </ConversationHost>
     );
+  }
+  try {
+    render(<ChannelViewHarness />);
     fireEvent.click(screen.getByRole("link", { name: "Issue #7" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Conversation view panel",
+    });
     expect(
-      await screen.findByText("Issue panel: https://example.org/issues/7"),
+      within(dialog).getByText("Issue panel: https://example.org/issues/7"),
     ).toBeVisible();
     expect(
       invoke.mock.calls.filter(([cmd]) => cmd === "plugin:opener|open_url"),
     ).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
 
     const modified = new MouseEvent("click", {
       bubbles: true,

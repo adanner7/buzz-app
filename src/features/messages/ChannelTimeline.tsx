@@ -396,9 +396,15 @@ function Timeline({
         url,
         rootId
           ? { rootId, ...(inView && { view: { rootId: viewRoot } }) }
-          : undefined,
+          : inView
+            ? { view: { rootId: viewRoot } }
+            : undefined,
       ),
     [onOpenLink, inView, viewRoot],
+  );
+  const openTrailingLink = useCallback(
+    (url: string) => openViewLink(url, undefined),
+    [openViewLink],
   );
   useMessageSelectionCopy();
   const shownIntro =
@@ -3321,7 +3327,7 @@ function Timeline({
       {/* After the history, so keyboard order follows the card's place
           between the history and the composer. */}
       {sheet && (
-        <TargetOpenerProvider canOpen={canOpenLink} open={onOpenLink}>
+        <TargetOpenerProvider canOpen={canOpenLink} open={openTrailingLink}>
           {sheet}
         </TargetOpenerProvider>
       )}
