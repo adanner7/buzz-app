@@ -18,9 +18,8 @@ async function openDelivery(
       const { keypair, metadata, signed } = await import(
         "/src/features/relay/testing.ts"
       );
-      const { AgentMessageOutbox, messageQueues } = await import(
-        "/src/features/agents/message-delivery.ts"
-      );
+      const { AgentMessageOutbox, messageQueues, readAgentMessageReceipt } =
+        await import("/src/features/agents/message-delivery.ts");
       const { nativeToolClient } = await import(
         "/src/features/agents/tool-operation.ts"
       );
@@ -81,29 +80,31 @@ async function openDelivery(
       let receive;
       let queryCount = 0;
       let observed;
+      let receiptReadUnavailable = false;
       let preparation;
       let prepared = false;
       let resumeDispatch;
+      const discovery = { 39000: summary, 39002: roster("bot", 0) };
+      function readFixture(filter) {
+        if (filter.ids) {
+          if (receiptReadUnavailable)
+            throw new Error("Exact message lookup unavailable");
+          return filter.consistency === "strong" &&
+            observed &&
+            filter.ids.includes(observed.id)
+            ? [observed]
+            : [];
+        }
+        return (filter.kinds ?? [])
+          .map((kind) => discovery[kind])
+          .filter(Boolean);
+      }
       const app = createRelaySession({
         viewer: viewer.pubkey,
         relayAuthor: relay.pubkey,
         async query(filters) {
           queryCount++;
-          return [
-            ...new Set(
-              filters.flatMap((filter) =>
-                filter.ids?.includes(observed?.id)
-                  ? [observed]
-                  : (filter.kinds?.flatMap((kind) =>
-                      kind === 39002
-                        ? [roster("bot", 0)]
-                        : kind === 39000
-                          ? [summary]
-                          : [],
-                    ) ?? []),
-              ),
-            ),
-          ];
+          return [...new Set(filters.flatMap(readFixture))];
         },
         media() {},
         subscribe(callbacks) {
@@ -128,13 +129,14 @@ async function openDelivery(
         new AgentMessageOutbox({
           access: (_, route, admission) =>
             session.agentMessageAccess(caller.pubkey, route, admission),
-          sign: async (_, template) => eventDto(signed(caller, template)),
-          async confirmed(_, event) {
-            const found = await session.readRemote([
-              { ids: [event.id], limit: 1 },
-            ]);
-            return found.some(({ id }) => id === event.id);
-          },
+          sign: async (_, template) =>
+            eventDto(
+              signed(caller, {
+                ...template,
+                created_at: Math.floor(Date.now() / 1000),
+              }),
+            ),
+          confirmed: (_, event) => readAgentMessageReceipt(session, event),
           post: async (_, event, canDispatch) => {
             if (preparation) {
               prepared = true;
@@ -191,6 +193,9 @@ async function openDelivery(
         restoreViewer: () => receive([roster("bot", 2)]),
         observeOnRead: (event) => {
           observed = event;
+        },
+        setReceiptReadUnavailable: (unavailable) => {
+          receiptReadUnavailable = unavailable;
         },
         holdDispatch: () => {
           preparation = new Promise((resolve) => {
@@ -266,8 +271,23 @@ test("backs off after rate limiting and confirms a lost acknowledgement by exact
   });
 
   await openDelivery(page, sourceOrigin);
-  await page.clock.setFixedTime(start + 15_000);
+  const expiredAt = start + 16 * 60_000;
+  await page.clock.setFixedTime(expiredAt);
+  const deferred = await page.evaluate(async () => {
+    globalThis.deliveryTest.setReceiptReadUnavailable(true);
+    await globalThis.deliveryTest.drain();
+    return globalThis.deliveryTest.status("retry");
+  });
+  expect(deferred).toMatchObject({
+    status: "queued",
+    eventId: attempts[0].id,
+    wakeStatus: "pending",
+  });
+  expect(attempts).toHaveLength(2);
+
+  await page.clock.setFixedTime(expiredAt + 20_000);
   const receipt = await page.evaluate(async (event) => {
+    globalThis.deliveryTest.setReceiptReadUnavailable(false);
     globalThis.deliveryTest.observeOnRead(event);
     await globalThis.deliveryTest.drain();
     return globalThis.deliveryTest.status("retry");
@@ -283,7 +303,7 @@ test("backs off after rate limiting and confirms a lost acknowledgement by exact
     await globalThis.deliveryTest.queue("terminal", { wake });
     await globalThis.deliveryTest.drain();
   }, recipient);
-  await page.clock.setFixedTime(start + 20_000);
+  await page.clock.setFixedTime(expiredAt + 25_000);
   const terminal = await page.evaluate(async () => {
     await globalThis.deliveryTest.drain();
     return globalThis.deliveryTest.status("terminal");

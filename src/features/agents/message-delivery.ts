@@ -2,6 +2,7 @@ import { bytesToHex } from "nostr-tools/utils";
 import type { BuzzClient } from "../../buzz-mcp/client";
 import type { AddedTool } from "../../buzz-mcp/session-tools";
 import type { RelayEvent } from "../relay/events";
+import type { RelaySession } from "../relay/session";
 import type { AgentKey } from "./membership";
 import {
   messageRoute,
@@ -75,6 +76,33 @@ type DeliveryHost = Readonly<{
     canDispatch: () => boolean,
   ): Promise<Exclude<PostStatus, "queued"> | "retry">;
 }>;
+
+export async function readAgentMessageReceipt(
+  session: Pick<RelaySession, "readRemote">,
+  event: RelayEvent,
+  signal?: AbortSignal,
+) {
+  const channel = event.tags.find(([name]) => name === "h")?.[1];
+  if (!channel) throw new Error("Queued message has no channel");
+  const found = await session.readRemote(
+    [
+      {
+        kinds: [9],
+        authors: [event.pubkey],
+        ids: [event.id],
+        "#h": [channel],
+        limit: 1,
+        consistency: "strong",
+      },
+    ],
+    { priority: "background", ...(signal && { signal }) },
+  );
+  return found.some(({ id }) => id === event.id);
+}
+
+// The relay checks its write window before it deduplicates exact event IDs.
+const expired = (event: RelayEvent) =>
+  event.created_at < Math.floor(Date.now() / 1_000) - 15 * 60;
 
 const pending = (
   row: MessageDeliveryRow,
@@ -194,12 +222,14 @@ export class AgentMessageOutbox {
     const paused = this.pauseDelivery(access(), row);
     if (paused) return paused;
     const signed = await this.prepare(operation, row);
-    if (!signed || signal.aborted) return;
+    if (!signed) return;
+    signal.throwIfAborted();
     const reconciled =
       row.attempted && (await this.host.confirmed(operation, signed));
     const pausedBeforeSend = this.pauseDelivery(access(), row, signed.id);
     if (pausedBeforeSend) return pausedBeforeSend;
     if (reconciled) return this.finish(row, "confirmed", signed.id);
+    if (expired(signed)) return this.refuse(row, signed.id);
     return this.publish(operation, row, signed, access);
   }
 
@@ -257,7 +287,7 @@ export class AgentMessageOutbox {
         key,
         partition: operation.partition,
         pending: operation.partition,
-        retryAt: 0,
+        retryAt: Date.now(),
         route,
         text,
         digest,
@@ -340,6 +370,7 @@ export class AgentMessageOutbox {
           for (const row of rows) {
             if (signal.aborted) break;
             await this.deliver(row, signal).catch(async (error: unknown) => {
+              if (signal.aborted) return;
               console.warn(
                 "Agent message delivery deferred",
                 row.receipt.operationId,

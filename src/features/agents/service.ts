@@ -140,6 +140,7 @@ import { createToolOperation, type AgentToolProvider } from "./tool-operation";
 import {
   AgentMessageOutbox,
   messageQueues,
+  readAgentMessageReceipt,
   type AgentMessageDelivery,
 } from "./message-delivery";
 import {
@@ -3037,6 +3038,16 @@ export class AgentsService extends Service implements Agents {
     },
     admission?: true,
   ) {
+    const { caller } = operation;
+    // Only an applied, complete native list can settle a missing membership.
+    if (
+      this.state.status === "ready" &&
+      this.listed === this.listSettled &&
+      !this.reclaiming.has(caller) &&
+      !this.reclaiming.has(pubkeyOf(caller)) &&
+      !this.liveMember(caller)
+    )
+      return "denied";
     const sender = this.messageSender(operation);
     if (
       !sender ||
@@ -3062,18 +3073,15 @@ export class AgentsService extends Service implements Agents {
         throw new Error("The caller's signer is unavailable");
       return native.signMessage(sender.member, template);
     },
-    confirmed: async (operation, event) => {
+    confirmed: (operation, event) => {
       const sender = this.messageSender(operation);
-      if (!sender) return false;
-      const channel = event.tags.find(([name]) => name === "h")?.[1];
-      if (!channel) return false;
-      const events = await sender.binding.session
-        .readRemote(
-          [{ kinds: [9], ids: [event.id], "#h": [channel], limit: 1 }],
-          { priority: "background", signal: sender.binding.controller.signal },
-        )
-        .catch(() => []);
-      return events.some(({ id }) => id === event.id);
+      if (!sender)
+        throw new Error("The message's calling agent is unavailable");
+      return readAgentMessageReceipt(
+        sender.binding.session,
+        event,
+        sender.binding.controller.signal,
+      );
     },
     post: (operation, event, canDispatch) => {
       const sender = this.messageSender(operation);

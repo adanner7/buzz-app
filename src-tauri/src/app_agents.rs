@@ -168,7 +168,7 @@ impl AppAgentHost {
     }
     /// Lets go of the removals the page held, as a new page starts none.
     pub(crate) fn page_load(&self) {
-        self.message_dispatches.pending().clear();
+        self.message_dispatches.reset();
         let mut removals = self.removals();
         removals.page += 1;
         removals.held.clear();
@@ -1164,6 +1164,7 @@ pub(crate) async fn app_agent_post_message(
     signed: Value,
     on_prepared: Channel<String>,
 ) -> Result<&'static str, String> {
+    let page = state.message_dispatches.lock().page;
     let event: nostr::event::Event =
         serde_json::from_value(signed.clone()).map_err(|_| "Invalid queued agent message")?;
     if event.kind.as_u16() != 9 || event.pubkey.to_hex() != identity.pubkey {
@@ -1184,44 +1185,63 @@ pub(crate) async fn app_agent_post_message(
     let Ok(request) = agent_post_request(&agent, &key, evidence.header(), &signed) else {
         return Ok("retry");
     };
-    Ok(queued_post(
-        request,
-        signed,
-        evidence,
-        state.message_dispatches.allow(on_prepared),
-    )
+    Ok(queued_post(request, signed, evidence, async {
+        state.message_dispatches.allow(page, on_prepared).await
+            && event.created_at.as_secs().saturating_add(15 * 60)
+                >= nostr::Timestamp::now().as_secs()
+    })
     .await)
 }
 
 /// One-shot check against the webview's applied route, after native preparation.
 #[derive(Default)]
-struct MessageDispatches(Mutex<HashMap<String, oneshot::Sender<bool>>>);
+struct MessageDispatches(Mutex<MessageDispatchState>);
+
+#[derive(Default)]
+struct MessageDispatchState {
+    page: u64,
+    pending: HashMap<String, oneshot::Sender<bool>>,
+}
 
 impl MessageDispatches {
-    fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<String, oneshot::Sender<bool>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, MessageDispatchState> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    async fn allow(&self, on_prepared: Channel<String>) -> bool {
+    fn reset(&self) {
+        let mut state = self.lock();
+        state.page += 1;
+        state.pending.clear();
+    }
+
+    fn reply(&self, id: &str, allowed: bool) {
+        if let Some(sender) = self.lock().pending.remove(id) {
+            let _ = sender.send(allowed);
+        }
+    }
+
+    async fn allow(&self, page: u64, on_prepared: Channel<String>) -> bool {
         let id = uuid::Uuid::new_v4().to_string();
         let (sender, receiver) = oneshot::channel();
         {
-            let mut pending = self.pending();
-            pending.retain(|_, sender| !sender.is_closed());
-            if pending.len() >= 8 {
+            let mut state = self.lock();
+            state.pending.retain(|_, sender| !sender.is_closed());
+            if state.page != page || state.pending.len() >= 8 {
                 return false;
             }
-            pending.insert(id.clone(), sender);
+            state.pending.insert(id.clone(), sender);
         }
         let allowed = on_prepared.send(id.clone()).is_ok()
             && matches!(
                 tokio::time::timeout(Duration::from_secs(5), receiver).await,
                 Ok(Ok(true))
             );
-        self.pending().remove(&id);
-        allowed
+        let mut state = self.lock();
+        state.pending.remove(&id);
+        // A reply can already be in the receiver when a new document starts.
+        allowed && state.page == page
     }
 }
 
@@ -1231,9 +1251,7 @@ pub(crate) fn app_agent_dispatch_message(
     id: String,
     allowed: bool,
 ) {
-    if let Some(sender) = state.message_dispatches.pending().remove(&id) {
-        let _ = sender.send(allowed);
-    }
+    state.message_dispatches.reply(&id, allowed);
 }
 
 async fn queued_post(
@@ -1881,16 +1899,34 @@ async fn post_receipt(request: reqwest::RequestBuilder, signed: Value) -> Result
             _ => PostError::Uncertain(message),
         });
     }
+    check_post_receipt(&body, event_id)?;
+    Ok(signed)
+}
+
+fn check_post_receipt(body: &[u8], event_id: &str) -> Result<(), PostError> {
     let receipt: Value =
         serde_json::from_slice(&body[..body.len().min(16 * 1024)]).unwrap_or(Value::Null);
-    if receipt.get("accepted").and_then(Value::as_bool) != Some(true)
-        || receipt.get("event_id").and_then(Value::as_str) != Some(event_id)
-    {
-        return Err(PostError::Uncertain(format!(
+    let matches = receipt.get("event_id").and_then(Value::as_str) == Some(event_id);
+    match (matches, receipt.get("accepted").and_then(Value::as_bool)) {
+        (true, Some(true)) => Ok(()),
+        (true, Some(false)) => {
+            let message = receipt
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("Relay rejected the message")
+                .chars()
+                .take(300)
+                .collect::<String>();
+            Err(if message.starts_with("rate-limited:") {
+                PostError::Retryable(message)
+            } else {
+                PostError::Refused(message)
+            })
+        }
+        _ => Err(PostError::Uncertain(format!(
             "Agent event {event_id} unconfirmed; it may or may not have been accepted"
-        )));
+        ))),
     }
-    Ok(signed)
 }
 
 #[cfg(test)]
@@ -2602,6 +2638,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn message_dispatch_discards_an_approval_buffered_before_reload() {
+        let dispatches = Arc::new(MessageDispatches::default());
+        let approval = |reload| {
+            let dispatches = dispatches.clone();
+            Channel::new(move |body| {
+                let tauri::ipc::InvokeResponseBody::Json(json) = body else {
+                    panic!("Expected a JSON approval ID");
+                };
+                let id: String = serde_json::from_str(&json).unwrap();
+                dispatches.reply(&id, true);
+                if reload {
+                    dispatches.reset();
+                }
+                Ok(())
+            })
+        };
+        assert!(dispatches.allow(0, approval(false)).await);
+        assert!(!dispatches.allow(0, approval(true)).await);
+        assert!(dispatches.allow(1, approval(false)).await);
+    }
+
+    #[tokio::test]
     async fn queued_post_replays_the_signed_message_and_requires_an_exact_receipt() {
         let tokens = AgentTokens::unconfigured();
         let key = Secret::generate().unwrap();
@@ -2670,6 +2728,26 @@ mod tests {
         let admission = tokens.authorize(&agent, &key, stamp).await.unwrap();
         assert_eq!(send(&relay, admission, signed, true).await, "unknown");
         read.await.unwrap();
+    }
+
+    #[test]
+    fn matching_negative_post_receipts_distinguish_refusal_and_rate_limit() {
+        let blocked =
+            br#"{"accepted":false,"event_id":"post-id","message":"blocked: posting is restricted"}"#;
+        let limited =
+            br#"{"accepted":false,"event_id":"post-id","message":"rate-limited: wait before sending"}"#;
+        assert!(matches!(
+            check_post_receipt(blocked, "post-id"),
+            Err(PostError::Refused(_))
+        ));
+        assert!(matches!(
+            check_post_receipt(limited, "post-id"),
+            Err(PostError::Retryable(_))
+        ));
+        assert!(matches!(
+            check_post_receipt(blocked, "other-id"),
+            Err(PostError::Uncertain(_))
+        ));
     }
 
     /// Serves `body` as `mime` once, and returns the response to a GET of `path`.
