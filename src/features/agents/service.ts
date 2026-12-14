@@ -29,7 +29,9 @@ import { removeStandaloneSessions } from "./standalone-sessions";
 import {
   attentionSpend,
   attentionWakes,
+  pruneAttentionActivity,
   removeAttentionWakes,
+  type RemovalSource,
 } from "./attention-spend";
 import { appClient, readFile } from "../../buzz-mcp/app-client";
 import { respond } from "../../buzz-mcp/rpc";
@@ -1258,6 +1260,8 @@ export class AgentsService extends Service implements Agents {
           signal,
         );
       },
+      recentAttention: (key) =>
+        attentionWakes(this.storage, key).recentActivity(),
       savedAttention: (key) => this.records[key]?.attention ?? EMPTY,
       member: (agent, event) => this.member(agent, event),
       reads: (agent, event) => this.reads(agent, event),
@@ -1411,7 +1415,7 @@ export class AgentsService extends Service implements Agents {
         if (!member) throw new Error("No such agent on this device");
         return this.recordOf(member);
       },
-      change: async (key, apply, checked, revision) => {
+      change: async (key, apply, checked, revision, removal) => {
         const record = await this.change(
           key,
           () => {
@@ -1424,6 +1428,7 @@ export class AgentsService extends Service implements Agents {
           "agent",
           checked,
           revision,
+          removal,
         );
         if (!record) throw new Error("No such agent on this device");
         return record;
@@ -1802,9 +1807,20 @@ export class AgentsService extends Service implements Agents {
         return kind ? kind === "solo" : undefined;
       },
       remembered: (key, slug, body) => this.coreMemory.wrote(key, slug, body),
-      woke: (key, object, events) => {
+      attentionFired: (key, object, wake) => {
+        void attentionWakes(this.storage, key).activity(object, {
+          event: "fired",
+          wake,
+        });
+      },
+      attentionCompleted: (key, object) => {
+        void attentionWakes(this.storage, key).activity(object, {
+          event: "completed",
+        });
+      },
+      woke: (key, object, wake, events) => {
         const at = Math.floor(Date.now() / 1000);
-        void attentionWakes(this.storage, key).add(object.slug);
+        void attentionWakes(this.storage, key).add(object.slug, wake);
         this.history(
           key,
           object,
@@ -1938,6 +1954,12 @@ export class AgentsService extends Service implements Agents {
       this.watch();
       void this.refresh();
       this.updateClassifier();
+      // Age out lifecycle metadata even for agents with no more watches.
+      void pruneAttentionActivity(storage, Date.now());
+      const prune = setInterval(
+        () => void pruneAttentionActivity(storage, Date.now()),
+        86_400_000,
+      );
       // Wakes each runner, which starts any timer that is due.
       const tick = setInterval(() => {
         runnersOf(this).tick();
@@ -1947,6 +1969,7 @@ export class AgentsService extends Service implements Agents {
       }, TIMER_TICK_MS);
       return () => {
         clearInterval(tick);
+        clearInterval(prune);
         // A list still being read is stale: it must not reopen communities.
         this.settleList(++this.listed);
         for (const stop of stops) stop();
@@ -7370,6 +7393,7 @@ export class AgentsService extends Service implements Agents {
     writer?: "agent" | "owner",
     checked?: boolean,
     revision?: Revision,
+    removal?: RemovalSource,
   ): Promise<AgentRecord | null> {
     // An unreadable record is removed only at the revision shown when the
     // change was asked for, never at one that replaced it since, even while
@@ -7380,6 +7404,17 @@ export class AgentsService extends Service implements Agents {
       try {
         let base = this.records[key];
         const onRelay = !!writer && base?.attentionStorage === "relay";
+        const source: RemovalSource | undefined =
+          writer === "owner" ? { actor: "owner" } : removal;
+        const recordRemoval = async (slug: string, revision?: string) => {
+          const prior = base?.attention[slug];
+          if (prior && source)
+            await attentionWakes(this.storage, key).activity(prior, {
+              event: "removed",
+              ...source,
+              ...(revision ? { revision } : {}),
+            });
+        };
         const skipped = base?.skipped ?? {};
         /** Reads the set fresh (Writing attention, steps 1 and 2): what it
          * found shows, even when the change then fails. */
@@ -7442,7 +7477,12 @@ export class AgentsService extends Service implements Agents {
                 : base;
           }
           const changes = next ? attentionChanges(base, next) : [];
-          const replaced = await publishChanges(relay.io, set, changes);
+          const replaced = await publishChanges(
+            relay.io,
+            set,
+            changes,
+            source && recordRemoval,
+          );
           // Kept with earlier writes: the live view can be behind this read.
           if (replaced.size) {
             const at = Date.now();
@@ -7474,6 +7514,9 @@ export class AgentsService extends Service implements Agents {
           }
         }
         await this.commit(key, base, next);
+        if (!onRelay && source && base && next && next !== base)
+          for (const slug of Object.keys(base.attention))
+            if (!next.attention[slug]) await recordRemoval(slug);
         saved?.(next);
         this.update();
         return next;
