@@ -370,6 +370,38 @@ export function GutterArrivalCallout({
     return subscribeProgress((ratio) => syncRim(ratio));
   }, [subscribeProgress, reducedMotion, syncRim]);
 
+  // Connect forward Tab from this callout's own anchor mark directly to its
+  // first arrival item via refs (avoiding document-wide queries across panes).
+  useEffect(() => {
+    const anchor = anchorRef.current;
+    if (!interactive || !anchor) return;
+    const onAnchorKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Tab" ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.defaultPrevented
+      )
+        return;
+      const positioner = positionerRef.current;
+      const card = cardRef.current;
+      if (
+        !card ||
+        !positioner ||
+        positioner.hasAttribute("data-anchor-hidden") ||
+        !isGutterPaneVisible(anchor)
+      )
+        return;
+      const firstItem = card.querySelector<HTMLElement>("[data-arrival-item]");
+      if (!firstItem) return;
+      event.preventDefault();
+      firstItem.focus({ preventScroll: true });
+    };
+    anchor.addEventListener("keydown", onAnchorKeyDown);
+    return () => anchor.removeEventListener("keydown", onAnchorKeyDown);
+  }, [interactive, anchorRef]);
+
   // Unmodified Escape dismisses only when the visible card or its anchor mark
   // owns focus, avoiding conflicts with composer edits and Shift+Escape.
   useEffect(() => {

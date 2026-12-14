@@ -1021,3 +1021,140 @@ it("clears active previews and re-baselines across React Activity hide/reveal wi
     ).getByText("Live arrival after Activity reveal"),
   ).toBeVisible();
 });
+
+it("scopes Tab handoff to each timeline's own callout and prefers the side with the newest arrival in mixed batches", () => {
+  // 1. Mixed same-run batch [peer1 (left), viewer1 (right), peer2 (left)]:
+  //    left holds the latest arrival (peer2), so left wins with [peer1, peer2].
+  const mixed = createHarness();
+  const peer1 = makeMessage("mix-peer-1", {
+    createdAt: 1792152020,
+    authorId: PEER,
+    content: "First peer title in batch",
+    threadTitle: true,
+  });
+  const viewer1 = makeMessage("mix-viewer-1", {
+    createdAt: 1792152021,
+    authorId: VIEWER,
+    content: "Viewer title in middle of batch",
+    threadTitle: true,
+  });
+  const peer2 = makeMessage("mix-peer-2", {
+    createdAt: 1792152022,
+    authorId: PEER_TWO,
+    content: "Newest peer title in batch",
+    threadTitle: true,
+  });
+  mixed.update([...mixed.initialRows, peer1, viewer1, peer2]);
+  const activeMixed = requireElement<HTMLElement>(
+    '[data-gutter-arrival="active"]',
+  );
+  expect(activeMixed).toHaveAttribute("data-side", "left");
+  expect(
+    within(activeMixed).getByText("First peer title in batch"),
+  ).toBeVisible();
+  expect(
+    within(activeMixed).getByText("Newest peer title in batch"),
+  ).toBeVisible();
+  expect(
+    within(activeMixed).queryByText("Viewer title in middle of batch"),
+  ).toBeNull();
+
+  // 2. Two mounted timelines each showing an active left-side callout:
+  //    Tab from mark B focuses callout B's item, never callout A's.
+  cleanup();
+  const ownerA = createRelaySession({
+    viewer: VIEWER,
+    relayAuthor: "relay-pubkey",
+    query: async () => [],
+    media: () => undefined,
+  });
+  const ownerB = createRelaySession({
+    viewer: VIEWER,
+    relayAuthor: "relay-pubkey",
+    query: async () => [],
+    media: () => undefined,
+  });
+  owners.push(ownerA, ownerB);
+  setThreadTitlePresentation(SCOPE, "chan-a", "gutter");
+  setThreadTitlePresentation(SCOPE, "chan-b", "gutter");
+  const seedA = [
+    makeMessage("a-seed", {
+      channelId: "chan-a",
+      createdAt: 1792152000,
+      content: "Channel A seed",
+      threadTitle: true,
+    }),
+  ];
+  const seedB = [
+    makeMessage("b-seed", {
+      channelId: "chan-b",
+      createdAt: 1792152000,
+      content: "Channel B seed",
+      threadTitle: true,
+    }),
+  ];
+  const renderPair = (
+    rowsA: readonly ChannelMessage[],
+    rowsB: readonly ChannelMessage[],
+  ) => (
+    <>
+      <div data-pane="a">
+        <ChannelTimeline
+          transient
+          channelId="chan-a"
+          scope={SCOPE}
+          viewer={VIEWER}
+          queries={ownerA.session}
+          window={{ ...makeWindow(rowsA), channelId: "chan-a" }}
+          onOpenLink={() => false}
+          onOpenThread={() => {}}
+        />
+      </div>
+      <div data-pane="b">
+        <ChannelTimeline
+          transient
+          channelId="chan-b"
+          scope={SCOPE}
+          viewer={VIEWER}
+          queries={ownerB.session}
+          window={{ ...makeWindow(rowsB), channelId: "chan-b" }}
+          onOpenLink={() => false}
+          onOpenThread={() => {}}
+        />
+      </div>
+    </>
+  );
+  const pair = render(renderPair(seedA, seedB));
+  const liveA = makeMessage("a-live", {
+    channelId: "chan-a",
+    createdAt: 1792152020,
+    content: "Pane A live arrival",
+    threadTitle: true,
+  });
+  const liveB = makeMessage("b-live", {
+    channelId: "chan-b",
+    createdAt: 1792152020,
+    content: "Pane B live arrival",
+    threadTitle: true,
+  });
+  pair.rerender(renderPair([...seedA, liveA], [...seedB, liveB]));
+  expect(
+    document.querySelectorAll('[data-gutter-arrival="active"]'),
+  ).toHaveLength(2);
+  const markB = requireElement<HTMLButtonElement>(
+    '[data-pane="b"] [data-gutter-side="left"]',
+  );
+  markB.focus();
+  const tabEvent = new KeyboardEvent("keydown", {
+    key: "Tab",
+    bubbles: true,
+    cancelable: true,
+  });
+  markB.dispatchEvent(tabEvent);
+  expect(tabEvent.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", {
+      name: /^Open thread: Pane B live arrival by /,
+    }),
+  );
+});

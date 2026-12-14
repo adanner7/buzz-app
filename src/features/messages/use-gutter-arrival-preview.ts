@@ -567,16 +567,29 @@ export function useGutterArrivalPreview({
       if (!runId || expandedIds.has(runId)) continue;
       const arrivedInRun = run.gutter.filter((row) => newRowIds.has(row.id));
       if (!arrivedInRun.length) continue;
-      const bySide = new Map<GutterArrivalSide, ChannelMessage[]>();
-      for (const row of arrivedInRun) {
+      const bySide = new Map<
+        GutterArrivalSide,
+        { rows: ChannelMessage[]; lastIndex: number }
+      >();
+      for (let index = 0; index < arrivedInRun.length; index++) {
+        const row = arrivedInRun[index];
+        if (!row) continue;
         const side: GutterArrivalSide =
           compact || row.authorId === viewer ? "right" : "left";
         const bucket = bySide.get(side);
-        if (bucket) bucket.push(row);
-        else bySide.set(side, [row]);
+        if (bucket) {
+          bucket.rows.push(row);
+          bucket.lastIndex = index;
+        } else {
+          bySide.set(side, { rows: [row], lastIndex: index });
+        }
       }
-      for (const [side, sideRows] of bySide) {
-        enqueue(runId, side, sideRows);
+      // Enqueue the side holding the newest arrival last so it wins as active.
+      const orderedSides = [...bySide.entries()].sort(
+        (a, b) => a[1].lastIndex - b[1].lastIndex,
+      );
+      for (const [side, bucket] of orderedSides) {
+        enqueue(runId, side, bucket.rows);
       }
     }
   }, [
