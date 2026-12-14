@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
-import type { AgentBinding } from "./agent-binding";
 import type { AgentReads, MemoryListing } from "./reads";
 import { readyAgentReads } from "./reads";
 import { setup } from "./service-setup";
-import type { AgentsService } from "./service";
 import {
   bot,
   channel,
@@ -28,12 +26,6 @@ const agents = [bot, sibling].map((pubkey, index) => ({
   name: `Agent ${index}`,
   deleted: false,
 }));
-const connectionOf = (service: AgentsService, pubkey: string) =>
-  (
-    service as unknown as {
-      connectionOf(agent: object): AgentBinding | undefined;
-    }
-  ).connectionOf({ ...agents[0], pubkey, key: pubkey });
 const listing = (body: string): MemoryListing => ({
   entries: [{ slug: "core", body, createdAt: 1 }],
   partial: false,
@@ -47,18 +39,15 @@ function own(pubkey: string) {
 }
 
 it("shares the owner's community session between its agents on the desktop", async () => {
-  const { service } = await setup({
+  const { service, session } = await setup({
     identities: agents.map((a) => ({ ...a })),
   });
   await vi.waitFor(() => expect(service.snapshot().running).toHaveLength(2));
-  const first = connectionOf(service, bot);
-  const second = connectionOf(service, sibling);
-  expect(first).toBeDefined();
-  expect(connectionOf(service, bot)).toBe(first);
-  expect(second?.session).toBe(first?.session);
-  expect(second?.community).toBe(first?.community);
-  expect(first).toMatchObject({ owner: viewer, viewer });
+  // Both read through the owner's own session, in the same community.
+  expect(service.conversationReads(bot)?.connection).toBe(session);
+  expect(service.conversationReads(sibling)?.connection).toBe(session);
   expect(service.relay(bot)).toBe(service.relay(sibling));
+  expect(service.relay(bot)?.snapshot().viewer).toBe(viewer);
 });
 
 it("gives two agents of one community their own connections and reads", async () => {
@@ -80,14 +69,8 @@ it("gives two agents of one community their own connections and reads", async ()
   expect(service.snapshot().running).toHaveLength(2);
   expect(service.relay(bot)).toBe(mine.relay);
   expect(service.relay(sibling)).toBe(theirs.relay);
-  expect(connectionOf(service, bot)).toMatchObject({
-    owner: viewer,
-    viewer: bot,
-  });
-  expect(connectionOf(service, bot)?.session).not.toBe(
-    connectionOf(service, sibling)?.session,
-  );
   expect(service.conversationReads(bot)?.connection).toBe(mine.session);
+  expect(service.conversationReads(sibling)?.connection).toBe(theirs.session);
   // Its core memory is read through the listing it was given, not the owner's.
   await expect(service.core(bot)).resolves.toBe("mine");
   await expect(service.core(sibling)).resolves.toBe("theirs");
