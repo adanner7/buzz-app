@@ -14,6 +14,7 @@ import {
 const db = vi.hoisted(() => ({
   log: [] as string[],
   finish: () => {},
+  fail: () => {},
 }));
 vi.mock("../relay/cache-idb", () => ({
   createCacheDatabase: () => ({
@@ -28,10 +29,14 @@ vi.mock("../relay/cache-idb", () => ({
       };
       body({ objectStore: () => store });
       if (!wrote) return Promise.resolve();
-      return new Promise<void>((resolve) => {
+      return new Promise<void>((resolve, reject) => {
         db.finish = () => {
           db.log.push("written");
           resolve();
+        };
+        db.fail = () => {
+          db.log.push("failed");
+          reject(new Error("quota"));
         };
       });
     },
@@ -131,5 +136,30 @@ it("drops a community's saves not yet written when it is purged, and deletes aft
   vi.runAllTimers();
   await Promise.resolve();
   expect(db.log).toEqual(["put writing", "written", "delete"]);
+  vi.useRealTimers();
+});
+
+it("writes nothing after a failed write until the community's cache is purged", async () => {
+  vi.useFakeTimers();
+  db.log = [];
+  const agent = { relay: "wss://failing.example", owner: "e".repeat(64) };
+  const scope = `https://failing.example:${"e".repeat(64)}`;
+  const cache = usageCache(agent);
+  cache.save("goose", "sessions", "1", {});
+  vi.runAllTimers();
+  await Promise.resolve();
+  db.fail();
+  await vi.waitFor(() => expect(db.log).toEqual(["put sessions", "failed"]));
+  // A later save, such as a listing that counts on the sessions, is dropped.
+  cache.save("goose", "listed", "1", {});
+  vi.runAllTimers();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(db.log).toEqual(["put sessions", "failed"]);
+  await purgeUsageCache(scope);
+  usageCache(agent).save("goose", "after", "1", {});
+  vi.runAllTimers();
+  await vi.waitFor(() => expect(db.log.at(-1)).toBe("put after"));
+  db.finish();
   vi.useRealTimers();
 });

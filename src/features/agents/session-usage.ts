@@ -119,12 +119,15 @@ export function usageCache(agent: Pick<Agent, "relay" | "owner">) {
 
 /** Each scope's saves waiting to be written together, the work under way,
  * which reads, writes and purges follow in turn, and how many purges it has
- * had: a cache made before the latest writes nothing. */
+ * had: a cache made before the latest writes nothing. Once a write fails,
+ * nothing later is written until the next purge, so the cache never holds a
+ * save without the ones before it. */
 type Queue = {
   entries: Entry[];
   timer?: ReturnType<typeof setTimeout> | undefined;
   writing: Promise<void>;
   generation: number;
+  failed?: boolean;
 };
 const queues = new Map<string, Queue>();
 const queueOf = (scope: string) => {
@@ -157,13 +160,15 @@ function scopeCache(scope: string): UsageCache {
     const entries = queue.entries;
     queue.entries = [];
     queue.writing = queue.writing.then(() =>
-      current()
+      current() && !queue.failed
         ? usageDatabase()
             .transact<void>("readwrite", ENTRIES, (tx) => {
               const store = tx.objectStore(ENTRIES);
               for (const entry of entries) store.put(entry);
             })
-            .catch(() => {})
+            .catch(() => {
+              if (current()) queue.failed = true;
+            })
         : undefined,
     );
   };
@@ -198,7 +203,7 @@ function scopeCache(scope: string): UsageCache {
         )
         .catch(() => new Map<string, Saved<T>>()),
     save(harness, key, stamp, value) {
-      if (!current()) return;
+      if (!current() || queue.failed) return;
       queue.timer ??= setTimeout(flush);
       queue.entries.push({
         scope,
@@ -217,6 +222,7 @@ function scopeCache(scope: string): UsageCache {
 export async function purgeUsageCache(scope: string) {
   const queue = queueOf(scope);
   queue.generation += 1;
+  queue.failed = false;
   caches.delete(scope);
   clearTimeout(queue.timer);
   queue.timer = undefined;
