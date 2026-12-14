@@ -81,26 +81,24 @@ export async function callAddedTool(
   const channel = context.channel;
   let active = true;
   try {
-    return await tool.call(
-      {
-        ...plugin,
-        ...(operation && __ ? { bestie: __ } : {}),
-        ...(native && queue && channel
-          ? {
-              queueMessage: (input) =>
-                queue(client, channel, input, () => {
-                  if (!active) throw new Error("The agent tool call has ended");
-                  native.signal.throwIfAborted();
-                  native.check();
-                  operation?.check();
-                }),
-            }
-          : {}),
-      },
-      context,
-      args,
-      operation?.proof,
-    );
+    const scoped: BuzzClient = {
+      ...plugin,
+      ...(operation && __ ? { bestie: __ } : {}),
+      ...(native && queue && channel
+        ? {
+            queueMessage: (input) =>
+              queue(client, channel, input, () => {
+                if (!active) throw new Error("The agent tool call has ended");
+                native.signal.throwIfAborted();
+                native.check();
+                operation?.check();
+              }),
+          }
+        : {}),
+    };
+    return await (operation
+      ? tool.call(scoped, context, args, operation.proof)
+      : tool.call(scoped, context, args));
   } finally {
     active = false;
   }

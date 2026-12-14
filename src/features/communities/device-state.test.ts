@@ -38,6 +38,13 @@ vi.mock("../relay/outbox-storage", () => ({
   purgeOutboxStorage: (scope: string) => record("outbox", scope),
 }));
 
+vi.mock("../agents/message-delivery-storage", () => ({
+  purgeAgentMessages: (scope: string) =>
+    typeof indexedDB === "undefined"
+      ? Promise.resolve()
+      : record("agent messages", scope),
+}));
+
 vi.mock("../agents/session-usage", () => ({
   purgeUsageCache: (scope: string) =>
     typeof indexedDB === "undefined"
@@ -169,6 +176,7 @@ it("purges the relay's heads, read state and outbox for the exact partition, in 
     ["usage", `${origin}:${viewer}`],
     ["read state", `${origin}:${viewer}`],
     ["outbox", `${origin}:${viewer}`],
+    ["agent messages", `${origin}:${viewer}`],
     ["artifacts", viewer, origin],
     ["model choices", `${origin}:${viewer}`],
   ]);
@@ -189,15 +197,18 @@ it("reports each failed relay store by name, closes heads and still clears the o
   const heads = new Error("heads blocked");
   const reads = new Error("read state blocked");
   const artifacts = new Error("artifacts blocked");
+  const messages = new Error("agent messages blocked");
   const choices = new Error("choices blocked");
   relay.fail
     .set("heads.clear", heads)
     .set("read state", reads)
+    .set("agent messages", messages)
     .set("artifacts", artifacts)
     .set("model choices", choices);
   expect(await purgeCommunityDeviceState(origin, viewer)).toEqual([
     { store: "channel heads", error: heads },
     { store: "read state", error: reads },
+    { store: "agent messages", error: messages },
     { store: "artifacts", error: artifacts },
     { store: "model and effort choices", error: choices },
   ]);
@@ -209,12 +220,14 @@ it("reports each failed relay store by name, closes heads and still clears the o
     "usage",
     "read state",
     "outbox",
+    "agent messages",
     "artifacts",
     "model choices",
   ]);
   expect(warn.mock.calls).toEqual([
     [`Couldn't clear channel heads for ${origin} on this device`, heads],
     [`Couldn't clear read state for ${origin} on this device`, reads],
+    [`Couldn't clear agent messages for ${origin} on this device`, messages],
     [`Couldn't clear artifacts for ${origin} on this device`, artifacts],
     [
       `Couldn't clear model and effort choices for ${origin} on this device`,
