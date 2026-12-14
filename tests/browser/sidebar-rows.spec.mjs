@@ -229,22 +229,24 @@ appTest(
       });
       await expect(exportTrigger).toBeVisible();
       await exportTrigger.focus();
+      await expect(exportTrigger).toBeFocused();
       await page.keyboard.press("ArrowRight");
       await expect(exportPopup).toBeVisible();
       const formatsTrigger = exportPopup.getByRole("menuitem", {
         name: "Formats",
         exact: true,
       });
-      await expect(formatsTrigger).toBeVisible();
+      await expect(formatsTrigger).toBeFocused();
       await expect(
         exportPopup.getByRole("menuitem", { name: "Summary", exact: true }),
       ).toBeVisible();
-      await formatsTrigger.focus();
       await page.keyboard.press("ArrowRight");
       await expect(formatsPopup).toBeVisible();
-      await expect(
-        formatsPopup.getByRole("menuitem", { name: "Text file", exact: true }),
-      ).toBeVisible();
+      const textItem = formatsPopup.getByRole("menuitem", {
+        name: "Text file",
+        exact: true,
+      });
+      await expect(textItem).toBeFocused();
       await page.keyboard.press("ArrowLeft");
       await expect(formatsPopup).toHaveCount(0);
       await expect(formatsTrigger).toBeFocused();
@@ -253,14 +255,16 @@ appTest(
       await expect(exportTrigger).toBeFocused();
       await page.keyboard.press("ArrowRight");
       await expect(exportPopup).toBeVisible();
-      await formatsTrigger.focus();
+      await expect(formatsTrigger).toBeFocused();
       await page.keyboard.press("ArrowRight");
       await expect(formatsPopup).toBeVisible();
+      await expect(textItem).toBeFocused();
       const target = formatsPopup.getByRole("menuitem", {
         name: actionName,
         exact: true,
       });
       await target.focus();
+      await expect(target).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(page.getByRole("menu")).toHaveCount(0);
       await expect(decorated).toHaveAttribute(
