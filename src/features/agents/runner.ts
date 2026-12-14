@@ -3755,29 +3755,31 @@ export class AgentRunners {
       // Held: waiting on something other than its turn in the lanes.
       const [waits, reason] = interestPaused(agent.attention, interest)
         ? ["held", "Its Interest is paused."]
-        : this.host.changing(agent.key)
-          ? ["held", "Waits for an attention change to save."]
-          : member === false
-            ? [
-                "held",
-                "Blocked: the agent is not a member of its delivery channel.",
-              ]
-            : member === undefined
-              ? ["held", "Waits for confirmed destination membership."]
-              : runner.busy.has(`interest/${interest}`) ||
-                  runner.queues.watch.some(
-                    (job) => interestOf(job.trigger) === interest,
-                  )
-                ? [
-                    "queued",
-                    "Waits for its Interest's running and queued wakes.",
-                  ]
-                : lanes.length >= INTEREST_LANES
+        : now < (this.timerHandoffRetry.get(object)?.after ?? 0)
+          ? ["held", "Retries shortly after its start failed."]
+          : this.host.changing(agent.key)
+            ? ["held", "Waits for an attention change to save."]
+            : member === false
+              ? [
+                  "held",
+                  "Blocked: the agent is not a member of its delivery channel.",
+                ]
+              : member === undefined
+                ? ["held", "Waits for confirmed destination membership."]
+                : runner.busy.has(`interest/${interest}`) ||
+                    runner.queues.watch.some(
+                      (job) => interestOf(job.trigger) === interest,
+                    )
                   ? [
                       "queued",
-                      `Waits for one of the ${INTEREST_LANES} attention lanes.`,
+                      "Waits for its Interest's running and queued wakes.",
                     ]
-                  : ["queued", undefined];
+                  : lanes.length >= INTEREST_LANES
+                    ? [
+                        "queued",
+                        `Waits for one of the ${INTEREST_LANES} attention lanes.`,
+                      ]
+                    : ["queued", undefined];
       due.push({
         id: timerWakeId(object.slug, state.nextDue),
         watch: object.slug.replace(/^watch\//, ""),
@@ -4322,6 +4324,7 @@ export class AgentRunners {
         : undefined;
     let attempted = false;
     let rootRefused = false;
+    const custody = this.custodyGeneration(agent.key);
     const woke = () => {
       attempted = true;
       if (!addressed(trigger) && job.matched)
@@ -4754,11 +4757,14 @@ export class AgentRunners {
             });
           }
           const saved = await timerHandoffWrite?.catch(() => undefined);
-          if (saved?.timers?.[slug] === timerHandoff.next) {
-            await this.host.change(agent.key, (record) => {
+          // Once another copy has held the agent, this copy's record may be
+          // stale, so it no longer writes it, even after custody returns.
+          const settle = () =>
+            this.host.change(agent.key, (record) => {
               const state = record.timers?.[slug];
               const { due, next } = timerHandoff;
               if (
+                this.custodyGeneration(agent.key) !== custody ||
                 !state ||
                 !(timerHandoffId in state) ||
                 state[timerHandoffId] !== next[timerHandoffId]
@@ -4784,6 +4790,21 @@ export class AgentRunners {
                 timers: { ...record.timers, [slug]: settled },
               };
             });
+          // A turn that never started can run later, so keep putting its
+          // occurrence back; a started one keeps its handoff, never resent.
+          for (
+            let delay = 5;
+            saved?.timers?.[slug] === timerHandoff.next;
+            delay *= 2
+          ) {
+            try {
+              await settle();
+              break;
+            } catch (error) {
+              console.warn("Reminder handoff was not settled", error);
+              if (attempted || delay > 300) break;
+              await new Promise((resolve) => setTimeout(resolve, delay * 1000));
+            }
           }
         }
         if (

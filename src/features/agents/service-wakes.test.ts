@@ -334,3 +334,76 @@ it("lists a timer occurrence whose durable handoff is still preparing once, as r
   releaseRoot();
   for (const release of held) release();
 });
+
+it("lists a timer occurrence waiting out its setup backoff as held, not queued", async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const root = "e".repeat(64);
+  const lookup = vi.fn(async (): Promise<unknown[]> => []);
+  const files = new Map<string, string>();
+  const storage = fileStore(
+    new Map(),
+    async (key, value) => {
+      if (value === null) files.delete(key);
+      else files.set(key, value);
+    },
+    undefined,
+    async (key) => files.get(key) ?? null,
+  );
+  const { service, run, emit } = await setup({
+    identities: [echo],
+    storage,
+    extend: ({ native }) => {
+      const query = native.query.getMockImplementation();
+      native.query.mockImplementation(async (member, filters) =>
+        (filters as ReadFilter[]).some((f) => f.ids?.includes(root))
+          ? (lookup() as never)
+          : ((await query?.(member, filters)) ?? []),
+      );
+    },
+  });
+  await service.save(bot, {
+    attentionEnabled: true,
+    attention: {
+      "watch/channel": null,
+      "watch/a": {
+        type: "event",
+        interest_id: "a",
+        enabled: true,
+        since: 1,
+        channels: [channel],
+        kinds: [9],
+      },
+      "watch/tick": {
+        type: "timer",
+        interest_id: "t",
+        prompt: "tick",
+        enabled: true,
+        interval_secs: 60,
+        armed_at: 1_000,
+        max_occurrences: 1,
+        expires_at: null,
+        channel,
+        root,
+      },
+    } as never,
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  const held: (() => void)[] = [];
+  run.mockImplementation(
+    () => new Promise<void>((resolve) => held.push(resolve)),
+  );
+  emit({ events: [event("e1", { content: "e1", created_at: 101 })] });
+  await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+  const attention = run.mock.calls[0]?.[0].agent.attention;
+  if (!attention) throw new Error("Expected a run");
+  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(lookup).toHaveBeenCalledOnce();
+  expect(
+    attention.wakes().wakes.filter((wake) => wake.id === "timer/tick@1060"),
+  ).toEqual([expect.objectContaining({ state: "held" })]);
+  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+  for (const release of held) release();
+});
