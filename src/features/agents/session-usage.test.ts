@@ -139,6 +139,24 @@ it("drops a community's saves not yet written when it is purged, and deletes aft
   vi.useRealTimers();
 });
 
+it("drops a save that counts on a write still in flight when that write fails", async () => {
+  vi.useFakeTimers();
+  db.log = [];
+  const agent = { relay: "wss://inflight.example", owner: "f".repeat(64) };
+  const cache = usageCache(agent);
+  cache.save("goose", "sessions", "1", {});
+  vi.runAllTimers();
+  await vi.waitFor(() => expect(db.log.at(-1)).toBe("put sessions"));
+  // Queued and flushed while the sessions write is still pending.
+  cache.save("goose", "listed", "1", {}, { afterSaved: true });
+  vi.runAllTimers();
+  db.fail();
+  await vi.waitFor(() => expect(db.log.at(-1)).toBe("failed"));
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(db.log).toEqual(["put sessions", "failed"]);
+  vi.useRealTimers();
+});
+
 it("keeps saving after a failed write, but drops a save that counts on the lost ones until a purge", async () => {
   vi.useFakeTimers();
   db.log = [];
