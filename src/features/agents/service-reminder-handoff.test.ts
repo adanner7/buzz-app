@@ -371,6 +371,59 @@ it("starts both occurrences of a twice-run reminder when the next falls due whil
   }
 });
 
+it.each(["runs", "is cancelled"] as const)(
+  "keeps holding a reminder being put back across a prompt edit, and the held occurrence %s once",
+  async (outcome) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let failed = 0;
+    // Putting the first back fails at 0, 5, 15 and 35 seconds; the prompt is
+    // edited then, and the next falls due at 60, before the retry at 75.
+    const { f, files } = await unstarted(
+      (failures) => {
+        if (failures < 4) failed = failures + 1;
+        return failures >= 4;
+      },
+      { "watch/tick": { ...timer, max_occurrences: 2 } },
+    );
+    try {
+      for (let waited = 0; failed < 4 && waited < 60; waited++)
+        await vi.advanceTimersByTimeAsync(1_000);
+      expect(failed).toBe(4);
+      await f.service.save(bot, {
+        attention: {
+          "watch/tick": { ...timer, max_occurrences: 2, prompt: "edited" },
+        } as never,
+      });
+      const handle = f.plugin.agents.handle(bot);
+      if (!handle?.attention) throw new Error("Expected attention");
+      const held = () => handle.attention?.wakes({ watch: "tick" }).wakes;
+      expect(held()).toEqual([
+        expect.objectContaining({ id: "timer/tick@1060", state: "held" }),
+      ]);
+      if (outcome === "is cancelled")
+        handle.attention.cancelWake("timer/tick@1060");
+      // The next occurrence falls due at 1120, before the retry at 1136: it
+      // waits for the held one, or runs on time once that is cancelled.
+      await vi.advanceTimersByTimeAsync(1_125_000 - Date.now());
+      const runs = () =>
+        f.run.mock.calls.filter(([{ trigger }]) => trigger.type === "timer");
+      expect(runs()).toHaveLength(outcome === "runs" ? 0 : 1);
+      if (outcome === "runs") expect(held()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(200_000);
+      await vi.waitFor(() =>
+        expect(runs()).toHaveLength(outcome === "runs" ? 2 : 1),
+      );
+      await vi.waitFor(() =>
+        expect(f.service.find(bot)?.attention["watch/tick"]).toBeUndefined(),
+      );
+      expect(files.get(record)).not.toContain("handing-off");
+    } finally {
+      warn.mockRestore();
+      await f.ctx.fiber.dispose();
+    }
+  },
+);
+
 it("skips only the occurrence being put back when its wake is cancelled", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   let cancelled = false;
@@ -579,7 +632,7 @@ it.each(["completed", "left uncertain"] as const)(
 );
 
 it.each(["completed and removed", "removed", "turned off", "rearmed"] as const)(
-  "never runs a reminder another copy %s once this copy holds the agent again",
+  "takes a reminder another copy %s once this copy holds the agent again, never running its old schedule",
   async (change) => {
     vi.useFakeTimers({ now: 1_000_000 });
     const { disk: shared, open } = sharedFiles();
@@ -618,6 +671,27 @@ it.each(["completed and removed", "removed", "turned off", "rearmed"] as const)(
       await vi.advanceTimersByTimeAsync(120_000);
       expect(second.run).not.toHaveBeenCalled();
       expect(shared.get(record)).toBe(saved);
+      const wakes = () =>
+        second.plugin.agents.handle(bot)?.attention?.wakes({ watch: "tick" })
+          .wakes;
+      expect(wakes()).toEqual([]);
+      // A rearmed one's first occurrence falls due at 1260, and runs once.
+      await vi.advanceTimersByTimeAsync(140_000);
+      if (change === "rearmed") {
+        await vi.waitFor(() => expect(second.run).toHaveBeenCalledOnce());
+        expect(second.run.mock.calls[0]?.[0].trigger).toMatchObject({
+          type: "timer",
+          timer: { armed_at: 1_200 },
+        });
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(second.run).toHaveBeenCalledOnce();
+      } else {
+        expect(second.run).not.toHaveBeenCalled();
+        expect(shared.get(record)).toBe(saved);
+      }
+      expect(first.run).toHaveBeenCalledTimes(
+        change === "completed and removed" ? 1 : 0,
+      );
     } finally {
       await first.ctx.fiber.dispose();
       await second.ctx.fiber.dispose();
@@ -676,3 +750,60 @@ it("backs off instead of running a reminder while the saved record can't be read
     await second.ctx.fiber.dispose();
   }
 });
+
+it.each([
+  "its paused Interest",
+  "a new paused Interest",
+  "a new active Interest",
+] as const)(
+  "takes a reminder another copy rearmed under %s once this copy holds the agent again",
+  async (parent) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const { disk: shared, open } = sharedFiles();
+    const once = { ...timer, max_occurrences: 1 };
+    const first = await setup({ identities: [echo], storage: open() });
+    await first.service.save(bot, {
+      attentionEnabled: true,
+      attention: { "watch/tick": once },
+    });
+    const second = await setup({
+      identities: [echo],
+      storage: open(),
+      extend: ({ native }) => native.claim.mockResolvedValue(false),
+    });
+    try {
+      const id = parent === "its paused Interest" ? "default" : "later";
+      const paused = parent !== "a new active Interest";
+      await first.service.save(bot, {
+        attention: {
+          [`interest/${id}`]: {
+            type: "interest",
+            instructions: "Only while it runs.",
+            paused,
+          },
+          "watch/tick": { ...once, interest_id: id, armed_at: 1_200 },
+        } as never,
+      });
+      const saved = shared.get(record);
+      first.native.claim.mockResolvedValue(false);
+      second.native.claim.mockResolvedValue(true);
+      // Its first occurrence falls due at 1260.
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(first.run).not.toHaveBeenCalled();
+      if (paused) {
+        expect(second.run).not.toHaveBeenCalled();
+        expect(shared.get(record)).toBe(saved);
+      } else {
+        await vi.waitFor(() => expect(second.run).toHaveBeenCalledOnce());
+        expect(second.run.mock.calls[0]?.[0].trigger).toMatchObject({
+          type: "timer",
+          timer: { armed_at: 1_200, interest_id: id },
+          interest: { instructions: "Only while it runs." },
+        });
+      }
+    } finally {
+      await first.ctx.fiber.dispose();
+      await second.ctx.fiber.dispose();
+    }
+  },
+);

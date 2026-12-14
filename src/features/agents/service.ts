@@ -7500,26 +7500,39 @@ export class AgentsService extends Service implements Agents {
       }
     });
   }
-  /** Whether another program moved a timer on from `seen`, as another copy
-   * of the app that held the agent does: this program then takes its saved
-   * run state, or, when that program spent, removed, turned off or rearmed
-   * it, resolves "gone". Rejects when the saved record can't be read. Only
-   * this program's copy changes: nothing is written, so that program's
-   * edits stay as saved. */
+  /** Takes a timer as saved, with its Interest and run state, when another
+   * program moved it on from `seen`, as another copy of the app that held the
+   * agent does by running, spending, removing, turning off, pausing or
+   * rearming it; resolves with whether it did. Rejects when the saved record can't be read. Only
+   * this program's copy of that timer changes: nothing is written, so that
+   * program's edits stay as saved. */
   private adoptSavedTimer(key: AgentKey, slug: string, seen: TimerState) {
     return this.queued(key, async () => {
       const saved = await savedTimerMoved(this.storage, key, slug, seen);
       const record = this.records[key];
       const shown = record?.timers?.[slug];
       if (!saved || !record || (shown && !sameTimerState(shown, seen)))
-        return undefined;
-      if (saved === "gone") return saved;
+        return false;
+      const { [slug]: _object, ...attention } = record.attention;
+      const { [slug]: _state, ...timers } = record.timers ?? {};
+      const { object, interest, state } = saved;
       this.records = {
         ...this.records,
-        [key]: { ...record, timers: { ...record.timers, [slug]: saved } },
+        [key]: {
+          ...record,
+          attention:
+            object && interest
+              ? {
+                  ...attention,
+                  [interest.slug]: interest,
+                  [slug]: object,
+                }
+              : attention,
+          timers: state ? { ...timers, [slug]: state } : timers,
+        },
       };
       this.update();
-      return "adopted" as const;
+      return true;
     });
   }
   /** Runs `step` after the agent's earlier changes have settled. */

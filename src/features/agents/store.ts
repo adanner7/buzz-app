@@ -1,4 +1,4 @@
-import { sourceCompleted, sourceSignature } from "./attention";
+import { interestPaused, sourceCompleted, sourceSignature } from "./attention";
 import { sameSchedule } from "./calendar";
 // Device-local settings for agents: the attention objects of each agent's
 // membership in a community, in the `agent-attention/v1` shape, with its
@@ -628,34 +628,44 @@ export const sameTimerState = (
     a.used === b.used &&
     a.delivery === b.delivery);
 
-/** How another program moved a timer on from `seen` since this one read
- * the record, judged by the record saved now: its saved run state when the
- * same schedule has more of it used or a later deadline, or "gone" when the
- * saved record no longer has the timer on that schedule, as once it was
- * spent, removed, turned off or rearmed. Undefined when nothing is saved or
- * it did not move on. */
+/** The timer as saved now, with its Interest and run state, when another
+ * program moved it on from `seen` since this one read the record: spent,
+ * removed, turned off, paused or rearmed it, or used more of the same
+ * schedule or moved its deadline. A timer saved without its Interest comes
+ * back as none. Undefined when nothing is saved or it did not move on. */
 export async function savedTimerMoved(
   storage: AgentStore,
   key: AgentKey,
   slug: string,
   seen: TimerState,
-): Promise<TimerState | "gone" | undefined> {
+): Promise<
+  | {
+      object: AttentionObject | undefined;
+      interest: AttentionObject | undefined;
+      state: TimerState | undefined;
+    }
+  | undefined
+> {
   const record = readRecord(
     key,
     parsed(await storage.read(recordKey(key))) as AgentRecord | undefined,
   );
   if (!record) return undefined;
   const timer = record.attention[slug]?.value;
-  if (
+  const interest =
+    timer?.type === "timer"
+      ? record.attention[`interest/${timer.interest_id}`]
+      : undefined;
+  const object = interest && record.attention[slug];
+  const state = object && record.timers?.[slug];
+  const moved =
     timer?.type !== "timer" ||
+    !object ||
     !timer.enabled ||
-    timer.armed_at !== seen.armedAt
-  )
-    return "gone";
-  const saved = record.timers?.[slug];
-  return saved && (saved.used > seen.used || saved.nextDue > seen.nextDue)
-    ? saved
-    : undefined;
+    interestPaused(record.attention, timer.interest_id) ||
+    timer.armed_at !== seen.armedAt ||
+    (!!state && (state.used > seen.used || state.nextDue > seen.nextDue));
+  return moved ? { object, interest, state } : undefined;
 }
 
 /** `record` with a timer pass's progress, or undefined when that changes

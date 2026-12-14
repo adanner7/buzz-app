@@ -338,6 +338,7 @@ export type MentionDelivery =
 type WakeDropReason = Extract<WakeOutcome, { status: "dropped" }>["reason"];
 // The live handoff identity survives schedule edits and is omitted from JSON.
 const timerHandoffId = Symbol("timerHandoffId");
+const putBackKey = (key: AgentKey, slug: string) => `${key} ${slug}`;
 type HandoffTimerState = TimerState & { readonly [timerHandoffId]: symbol };
 
 type Job = {
@@ -750,15 +751,16 @@ export type RunnerHost = RunnerHandleHost & {
   /** Whether a change other than timer progress is waiting or saving. Its
    * timers wait for it, since it may rearm, restart or remove one. */
   changing(key: AgentKey): boolean;
-  /** Takes the timer's saved run state when another copy moved it on from
-   * `seen`, resolving "adopted", or resolves "gone" when that copy spent,
-   * removed, turned off or rearmed it. Rejects when it can't tell, so the
-   * occurrence backs off like any failed start instead of running. */
+  /** Takes the timer as saved, with its Interest and run state, when another
+   * copy moved it on from `seen`, as by running, spending, removing, turning
+   * off, pausing or rearming it; resolves with whether it did. Rejects when it can't
+   * tell, so the occurrence backs off like any failed start instead of
+   * running. */
   adoptSavedTimer?(
     key: AgentKey,
     slug: string,
     seen: TimerState,
-  ): Promise<"adopted" | "gone" | undefined>;
+  ): Promise<boolean>;
   /** Its timers' run state, with progress still being saved. */
   timers(key: AgentKey): Readonly<Record<string, TimerState>>;
   durableTimerHandoff?: boolean;
@@ -863,15 +865,13 @@ export class AgentRunners {
   private readonly failedSources = new WeakSet<AttentionObject>();
   /** Handoffs whose turn this copy is still running or settling. */
   private readonly handingOff = new Set<symbol>();
-  /** Timers another copy spent, removed, turned off or rearmed since this
-   * copy read them: this copy's stale objects never run again. */
-  private readonly goneElsewhere = new WeakSet<AttentionObject>();
   /** Reminder handoff and settle saves in flight, by agent pubkey. */
   private readonly reminderSaves = new Map<string, Set<Promise<unknown>>>();
-  /** A timer's occurrence that never started, still being put back: its
-   * later ones wait, and a cancel skips it instead. */
-  private readonly puttingBack = new WeakMap<
-    AttentionObject,
+  /** A timer's occurrence that never started, still being put back, by
+   * agent and slug, so an edit that keeps its schedule keeps it: its later
+   * ones wait, and a cancel skips it instead. */
+  private readonly puttingBack = new Map<
+    string,
     { due: TimerState; skipped: boolean }
   >();
   /** A timer occurrence whose turn failed to start, retried after `after`. */
@@ -3627,9 +3627,8 @@ export class AgentRunners {
         changed = { ...changed, [object.slug]: { seen: saved, next: state } };
       if (
         now < state.nextDue ||
-        this.retryWaits(object, state, now) ||
-        timerSpent(timer, state, now) ||
-        this.goneElsewhere.has(object)
+        this.retryWaits(agent.key, object, state, now) ||
+        timerSpent(timer, state, now)
       )
         continue;
       if (
@@ -3694,18 +3693,29 @@ export class AgentRunners {
   /** Whether the occurrence due now waits out its own failed start, or an
    * earlier one still to be put back; a later occurrence, as after a cancel,
    * starts on time. */
-  private retryWaits(object: AttentionObject, state: TimerState, now: number) {
+  private retryWaits(
+    key: AgentKey,
+    object: AttentionObject,
+    state: TimerState,
+    now: number,
+  ) {
     const retry = this.timerHandoffRetry.get(object);
     return (
-      !!this.putBack(object) ||
+      !!this.putBack(key, object) ||
       (retry?.due === state.nextDue && now < retry.after)
     );
   }
   /** The state a timer has once its occurrence that never started is put
-   * back, while that is still to be done and the occurrence wasn't skipped. */
-  private putBack(object: AttentionObject | undefined) {
-    const pending = object && this.puttingBack.get(object);
-    return pending && !pending.skipped ? pending.due : undefined;
+   * back, while that is still to be done on its schedule and the occurrence
+   * wasn't skipped. */
+  private putBack(key: AgentKey, object: AttentionObject) {
+    const pending = this.puttingBack.get(putBackKey(key, object.slug));
+    return pending &&
+      !pending.skipped &&
+      object.value.type === "timer" &&
+      object.value.armed_at === pending.due.armedAt
+      ? pending.due
+      : undefined;
   }
 
   /** The id wake_list gives a waiting job, stable while it waits. */
@@ -3815,13 +3825,9 @@ export class AgentRunners {
       const timer = object.value;
       if (timer.type !== "timer" || !timer.enabled) continue;
       const state =
-        this.putBack(object) ?? timerState(timer, timers[object.slug], now);
-      if (
-        now < state.nextDue ||
-        timerSpent(timer, state, now) ||
-        this.goneElsewhere.has(object)
-      )
-        continue;
+        this.putBack(agent.key, object) ??
+        timerState(timer, timers[object.slug], now);
+      if (now < state.nextDue || timerSpent(timer, state, now)) continue;
       if (running.has(timerWakeId(object.slug, state.nextDue))) continue;
       const member = timer.channel
         ? this.host.member(agent, { tags: [["h", timer.channel]] })
@@ -3831,7 +3837,7 @@ export class AgentRunners {
       // Held: waiting on something other than its turn in the lanes.
       const [waits, reason] = interestPaused(agent.attention, interest)
         ? ["held", "Its Interest is paused."]
-        : this.retryWaits(object, state, now)
+        : this.retryWaits(agent.key, object, state, now)
           ? ["held", "Retries shortly after its start failed."]
           : this.host.changing(agent.key)
             ? ["held", "Waits for an attention change to save."]
@@ -3957,8 +3963,8 @@ export class AgentRunners {
         );
       // One still being put back is skipped by not putting it back.
       const object = agent.attention[slug];
-      const pending = object && this.puttingBack.get(object);
-      if (pending && !pending.skipped) {
+      const pending = this.puttingBack.get(putBackKey(key, slug));
+      if (object && pending && this.putBack(key, object)) {
         pending.skipped = true;
         void this.drain(runner);
         return listed;
@@ -4438,14 +4444,8 @@ export class AgentRunners {
       if (trigger.type !== "timer" || !timerHandoff || !current()) return false;
       const { slug, timer } = trigger;
       // Another copy may have run it since this copy read the record.
-      const moved = await this.host.adoptSavedTimer?.(
-        agent.key,
-        slug,
-        timerHandoff.due,
-      );
-      if (moved === "gone" && job.matched)
-        this.goneElsewhere.add(job.matched.object);
-      if (moved) return false;
+      if (await this.host.adoptSavedTimer?.(agent.key, slug, timerHandoff.due))
+        return false;
       if (!current()) return false;
       this.handingOff.add(timerHandoff.next[timerHandoffId]);
       timerHandoffWrite = this.reminderSave(agent.key, (record) => {
@@ -4911,8 +4911,8 @@ export class AgentRunners {
               break;
             } catch (error) {
               console.warn("Reminder handoff was not settled", error);
-              if (attempted || !object) break;
-              this.puttingBack.set(object, pending);
+              if (attempted) break;
+              this.puttingBack.set(putBackKey(agent.key, slug), pending);
               // Retiring the runner, as when the app stops, ends the wait; a
               // replaced one's retry comes early.
               const { signal } = runner.controller;
@@ -4927,8 +4927,8 @@ export class AgentRunners {
               });
             }
           }
-          if (object && this.puttingBack.get(object) === pending) {
-            this.puttingBack.delete(object);
+          if (this.puttingBack.get(putBackKey(agent.key, slug)) === pending) {
+            this.puttingBack.delete(putBackKey(agent.key, slug));
             this.wake(agent.key);
           }
           if (this.handingOff.delete(timerHandoff.next[timerHandoffId]))
