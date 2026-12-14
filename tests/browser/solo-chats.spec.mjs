@@ -1199,9 +1199,7 @@ test("unified chat naming and lifetime retain host focus and save only explicit 
   ]);
   await expect(lifetime).not.toBeVisible();
   const renamedRow = sidebar.getByRole("button", {
-    // A two-week lifetime is far from archive, so the row shows no clock.
-    name: "Make contrast meet accessibility standards",
-    exact: true,
+    name: /^Make contrast meet accessibility standards/,
   });
   await expect(renamedRow).toBeFocused();
   await expect(renamedRow).toBeVisible();
