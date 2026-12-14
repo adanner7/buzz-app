@@ -432,9 +432,10 @@ it("keeps a choice for each community, by host, across reloads", async () => {
   service.setBackend(DEFAULT_DECISION_PROVIDER, "https://buzz.block.example");
   expect(service.backend(block)).toBe(DEFAULT_DECISION_PROVIDER);
   expect(service.chosenIn(block)).toBe(DEFAULT_DECISION_PROVIDER);
-  // A community that is not a URL keeps no choice.
+  // A community that is not a relay URL keeps no choice, and nothing
+  // answers there.
   service.setBackend("acme.helper/p", "not a relay");
-  expect(service.backend("not a relay")).toBe(DEFAULT_DECISION_PROVIDER);
+  expect(service.backend("not a relay")).toBeUndefined();
   expect(
     JSON.parse(storage.getItem(COMMUNITY_DECISION_BACKENDS_KEY) ?? "null"),
   ).toEqual({
@@ -515,6 +516,19 @@ it("asks no provider in a community where the user turned decisions off", async 
     await expect(
       service.decide({ ...request, community: spelling }),
     ).resolves.toMatchObject({ outcome: "failed", reason: "unavailable" });
+  }
+  // A spelling that is not a relay origin, such as one with a path, is
+  // refused rather than keyed by a host no choice is saved under.
+  for (const malformed of [
+    "wss://billed.example./x",
+    "wss://billed.example/x",
+    "billed.example",
+  ]) {
+    expect(service.backend(malformed)).toBeUndefined();
+    expect(service.status(malformed)).toBe("unavailable");
+    await expect(
+      service.decide({ ...request, community: malformed }),
+    ).resolves.toMatchObject({ outcome: "failed", reason: "invalid_request" });
   }
   expect(typesafe).not.toHaveBeenCalled();
   expect(builderlab).not.toHaveBeenCalled();

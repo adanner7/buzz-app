@@ -253,35 +253,32 @@ const offeredHere = (provider: DecisionProvider, community?: string) => {
   }
 };
 
-/** The key a community's choice is saved under: the host of its relay
- * origin, as Settings and the rest of the app spell it, so every spelling of
- * one community (wss:// or https://, any case, a final DNS dot) shares one
- * choice. Anything else keys by its URL host. */
-export const communityKey = (community: string | undefined) => {
-  if (community === undefined) return undefined;
-  let origin = community;
-  try {
-    origin = relayOrigin(community);
-  } catch {
-    // Not a relay origin: keyed by its own host below.
-  }
-  try {
-    return new URL(origin).host.toLowerCase() || undefined;
-  } catch {
-    return undefined;
-  }
-};
+/** Stands for a community that is not a relay origin: nothing is chosen or
+ * answers there, so no spelling can miss a choice saved under another. */
+const INVALID_COMMUNITY = Symbol("invalid community");
 
 /** The one spelling every provider sees for `community`: its relay origin
- * (`https://host`, no final DNS dot), as joined communities spell it. A
- * value that is not a relay URL passes through as it is. */
-const canonicalCommunity = (community: string | undefined) => {
+ * (`https://host`, no final DNS dot), as joined communities spell it. */
+const canonicalCommunity = (
+  community: string | undefined,
+): string | typeof INVALID_COMMUNITY | undefined => {
   if (community === undefined) return undefined;
   try {
     return relayOrigin(community);
   } catch {
-    return community;
+    return INVALID_COMMUNITY;
   }
+};
+
+/** The key a community's choice is saved under: the host of its relay
+ * origin, as Settings and the rest of the app spell it, so every spelling of
+ * one community (wss:// or https://, any case, a final DNS dot) shares one
+ * choice. Anything that is not a relay origin has no key. */
+export const communityKey = (community: string | undefined) => {
+  const origin = canonicalCommunity(community);
+  return origin === undefined || origin === INVALID_COMMUNITY
+    ? undefined
+    : new URL(origin).host.toLowerCase() || undefined;
 };
 
 /** The provider that answers when no other default is registered. */
@@ -465,7 +462,10 @@ export class DecisionsService extends Service implements Decisions {
         status: DecisionProviderStatus;
       }>
     | undefined {
-    community = canonicalCommunity(community);
+    const origin = canonicalCommunity(community);
+    // Not a relay origin: no choice can be found for it, so nothing answers.
+    if (origin === INVALID_COMMUNITY) return undefined;
+    community = origin;
     const key = this.chosenIn(community);
     // Off: nothing answers, not even TypeSafe.
     if (key === DECISIONS_OFF) return undefined;
@@ -545,17 +545,22 @@ export class DecisionsService extends Service implements Decisions {
     options?: Readonly<{ signal?: AbortSignal }>,
   ): Promise<DecisionResult> {
     // Plugin input: a request that isn't an object fails below as invalid.
-    const community = canonicalCommunity(
+    const origin = canonicalCommunity(
       record(request) && typeof request.community === "string"
         ? request.community
         : undefined,
     );
-    let provider = this.current(community);
+    const community = origin === INVALID_COMMUNITY ? undefined : origin;
+    let provider =
+      origin === INVALID_COMMUNITY ? undefined : this.current(community);
     let backend = provider?.key;
     const failed = (reason: DecisionFailure): DecisionResult =>
       Object.freeze({ outcome: "failed", backend, reason });
     const caller = options?.signal;
     if (caller?.aborted) return failed("cancelled");
+    // A community that is not a relay origin would route by a key no choice
+    // is saved under: refuse it rather than guess where it belongs.
+    if (origin === INVALID_COMMUNITY) return failed("invalid_request");
     if (!provider) return failed("unavailable");
     const invalid = checkRequest(request);
     if (invalid) return failed(invalid);
