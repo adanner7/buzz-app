@@ -354,3 +354,119 @@ it("skips only the occurrence being put back when its wake is cancelled", async 
     await f.ctx.fiber.dispose();
   }
 });
+
+/** Echo, the agent's harness, with Relay registered beside it to switch to. */
+async function switchable(storage: ReturnType<typeof disk>["storage"]) {
+  const f = await setup({ identities: [echo], storage });
+  const relay = vi.fn(async () => {});
+  f.ctx
+    .extend({ pluginOwner: Object.freeze({ id: "other", revision: "one" }) })
+    .agents.register<{ prompt: string }>({
+      id: "relay",
+      title: "Relay",
+      defaults: () => ({ config: { prompt: "" } }),
+      run: relay,
+    });
+  return { ...f, relay };
+}
+
+it.each([
+  "preparing",
+  "saving",
+  "saving, and putting it back fails twice,",
+] as const)(
+  "gives a reminder to the new harness once when a harness change stops it while %s its handoff",
+  async (at) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const lookup = gate();
+    const writing = gate();
+    const written = gate();
+    const saving = at !== "preparing";
+    const failing = at === "saving, and putting it back fails twice,";
+    let failures = 0;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { files, storage } = disk(async (value) => {
+      if (saving && value?.includes('"delivery":"handing-off"')) {
+        writing.resolve();
+        await written.promise;
+      } else if (
+        failing &&
+        failures < 2 &&
+        files.get(record)?.includes("handing-off")
+      ) {
+        failures++;
+        throw new Error("disk full");
+      }
+    });
+    const f = await switchable(storage);
+    const query = f.native.query.getMockImplementation();
+    f.native.query.mockImplementation(async (member, filters) => {
+      if (!(filters as ReadFilter[]).some((f) => f.ids?.includes(root)))
+        return (await query?.(member, filters)) ?? [];
+      if (at === "preparing") await lookup.promise;
+      return [event(root, { tags: [["h", channel]] })] as RelayEvent[];
+    });
+    try {
+      await f.service.save(bot, {
+        attentionEnabled: true,
+        attention: {
+          "watch/tick": { ...timer, max_occurrences: 1, channel, root },
+        } as never,
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      if (saving) await writing.promise;
+      const switching = f.service.retype(bot, "other/relay");
+      await vi.advanceTimersByTimeAsync(0);
+      lookup.resolve();
+      written.resolve();
+      await switching;
+      expect(f.service.find(bot)?.type).toBe("other/relay");
+      await vi.advanceTimersByTimeAsync(400_000);
+      expect(f.run).not.toHaveBeenCalled();
+      expect(f.relay).toHaveBeenCalledOnce();
+      expect(files.get(record)).not.toMatch(/handing-off|uncertain/);
+      expect(f.service.find(bot)?.attention["watch/tick"]).toBeUndefined();
+      expect(failures).toBe(failing ? 2 : 0);
+    } finally {
+      lookup.resolve();
+      written.resolve();
+      warn.mockRestore();
+      await f.ctx.fiber.dispose();
+    }
+  },
+);
+
+it("never gives a reminder a harness change stopped mid-delivery to the new harness", async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const { files, storage } = disk();
+  const f = await switchable(storage);
+  const signals: AbortSignal[] = [];
+  try {
+    f.run.mockImplementation(async ({ signal }) => {
+      signals.push(signal);
+      await new Promise((resolve) =>
+        signal.addEventListener("abort", resolve, { once: true }),
+      );
+    });
+    await f.service.save(bot, {
+      attentionEnabled: true,
+      attention: { "watch/tick": { ...timer, max_occurrences: 1 } },
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+    expect(files.get(record)).toContain("handing-off");
+    await f.service.retype(bot, "other/relay");
+    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+    await vi.advanceTimersByTimeAsync(400_000);
+    expect(f.relay).not.toHaveBeenCalled();
+    expect(f.run).toHaveBeenCalledOnce();
+    expect(files.get(record)).toContain('"used":1');
+    expect(files.get(record)).not.toContain("handing-off");
+    expect(f.service.find(bot)?.timers["watch/tick"]?.delivery).toBe(
+      "uncertain",
+    );
+    expect(f.service.snapshot().interrupted).toEqual([]);
+  } finally {
+    await f.ctx.fiber.dispose();
+  }
+});
