@@ -1273,7 +1273,7 @@ test("unified chat naming and lifetime retain host focus and save only explicit 
   await inlineName.press("Enter");
   await expect(inlineName).toHaveCount(0);
   const inlineRow = sidebar.getByRole("button", {
-    name: /^Inline plan Temporary channel\./,
+    name: /^Inline plan/,
   });
   await expect(inlineRow).toBeVisible();
   await expect(inlineRow).toBeFocused();

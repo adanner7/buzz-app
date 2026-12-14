@@ -5,9 +5,7 @@ import {
   memo,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
-  useState,
   useSyncExternalStore,
   type ComponentType,
   type ReactElement,
@@ -30,7 +28,8 @@ import {
 import { channelIcon } from "../../features/channels/channel-icon";
 import { ChannelActivityPopover } from "./ChannelActivityPopover";
 import { Tooltip } from "../../shared/design-system/ui/Tooltip";
-import { archiveCountdown, archiveDeadline } from "./archive-countdown";
+import { archiveDeadline } from "./archive-countdown";
+import { useArchiveCountdown } from "./useArchiveCountdown";
 import { ChatSharedMark, soloSharedMarkId } from "./ChatSharedMark";
 import { ChannelSidebarRow } from "./ChannelSidebarRow";
 import { ChannelSidebarTile } from "./ChannelSidebarTile";
@@ -573,8 +572,8 @@ function ContributedChannelRow({
 }
 
 /** Quiet warning that cleanup is near; the working badge takes the trailing
- * slot while agents work. Shows on its own when the warning window opens, and
- * reads the clock again when its hint opens, so the countdown needs no tick. */
+ * slot while agents work. Its hint and accessible name share one label that
+ * stays current as time passes. */
 function TemporaryMarker({
   session,
   channel,
@@ -582,40 +581,17 @@ function TemporaryMarker({
   session: RelaySession;
   channel: ChannelSummary;
 }) {
-  const deadline = archiveDeadline(
-    useLiveChannelSummary(session.channels, channel),
+  const label = useArchiveCountdown(
+    archiveDeadline(useLiveChannelSummary(session.channels, channel)),
   );
-  const [checked, check] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `checked` re-reads the clock.
-  const countdown = useMemo(
-    () =>
-      deadline === undefined
-        ? undefined
-        : archiveCountdown(deadline, Date.now()),
-    [deadline, checked],
-  );
-  const showsAt = countdown?.visible === false ? countdown.showsAt : undefined;
-  useEffect(() => {
-    if (showsAt === undefined) return;
-    const timer = setTimeout(
-      () => check((n) => n + 1),
-      Math.min(Math.max(0, showsAt - Date.now()), 2_147_483_647),
-    );
-    return () => clearTimeout(timer);
-  }, [showsAt]);
-  if (!countdown?.visible) return null;
+  if (!label) return null;
   return (
-    <Tooltip
-      content={countdown.label}
-      onOpenChange={(open) => {
-        if (open) check((n) => n + 1);
-      }}
-    >
+    <Tooltip content={label}>
       <span
         className={styles.temporaryMarker}
         data-channel-temporary=""
         role="img"
-        aria-label={countdown.label}
+        aria-label={label}
       >
         <ClockIcon size={16} />
       </span>

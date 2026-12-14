@@ -1924,6 +1924,36 @@ it("keeps Huddle rooms out of the sidebar before and after metadata arrives", as
   expect(screen.queryByRole("button", { name: "Call room" })).toBeNull();
 });
 
+it("reads activity for temporary rows in an A–Z sidebar so their clock can show", async () => {
+  const now = Date.now();
+  const h = fixture(undefined, "ready", [
+    { id: "alpha", name: "alpha", channelType: "stream" },
+    {
+      id: "expiring",
+      name: "Private project",
+      channelType: "stream",
+      ttlSeconds: 3600,
+    },
+  ]);
+  const release = vi.fn();
+  const demandActivity = vi.fn(() => release);
+  Object.assign(h.session.channels, { demandActivity });
+  const mounted = render(h.view("alpha"));
+  expect(
+    await screen.findByRole("button", { name: "Private project" }),
+  ).toBeVisible();
+  expect(demandActivity).toHaveBeenCalled();
+  h.publish("expiring", {
+    lastActivityAt: Math.floor(now / 1000) - 600,
+    activityKnown: true,
+  });
+  expect(
+    document.querySelector('[data-channel-id="expiring"]'),
+  ).toHaveAccessibleName(/^Private project.*Archives in 4\d minutes$/);
+  mounted.unmount();
+  expect(release).toHaveBeenCalledTimes(demandActivity.mock.calls.length);
+});
+
 it("hides generated legacy rooms while keeping ordinary expiring channels visible", async () => {
   const h = fixture();
   const relay = keypair(),

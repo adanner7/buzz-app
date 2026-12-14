@@ -617,7 +617,8 @@ it("shows a temporary channel's clock once cleanup is three days away and yields
       id: "alpha",
       name: "Alpha",
       channelType: "stream",
-      ttlSeconds: 7 * 86_400,
+      // Longer than one setTimeout can wait.
+      ttlSeconds: 30 * 86_400,
       createdAt: lastActivityAt - 86_400,
       lastActivityAt,
       activityKnown: true,
@@ -627,8 +628,11 @@ it("shows a temporary channel's clock once cleanup is three days away and yields
     );
     expect(document.querySelector("[data-channel-temporary]")).toBeNull();
     // The window opens without a reload or new activity.
-    act(() => vi.advanceTimersByTime(4 * 86_400_000));
+    act(() => vi.advanceTimersByTime(27 * 86_400_000));
     const marker = screen.getByRole("img", { name: "Archives in 3 days" });
+    // The row's accessible name follows the countdown, not only its hint.
+    act(() => vi.advanceTimersByTime(3_600_000));
+    expect(marker).toHaveAccessibleName("Archives in 2 days 23 hours");
     // Metadata inside the select surface, not a separate control.
     expect(marker.closest("button")).toHaveAttribute(
       "data-channel-id",
@@ -646,10 +650,36 @@ it("shows a temporary channel's clock once cleanup is three days away and yields
     // New activity restarts the lifetime, so the clock goes away.
     act(() =>
       state.channels([
-        { ...temporary, lastActivityAt: lastActivityAt + 4 * 86_400 },
+        { ...temporary, lastActivityAt: lastActivityAt + 27 * 86_400 },
       ]),
     );
     expect(document.querySelector("[data-channel-temporary]")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a short-lived chat's countdown current for keyboard users", () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    vi.setSystemTime(1_800_000_000_000);
+    const state = owner();
+    render(
+      <ChannelSidebarItem
+        {...itemProps(state.session, false, {
+          id: "alpha",
+          name: "Alpha",
+          channelType: "stream",
+          ttlSeconds: 3 * 3600,
+          lastActivityAt: 1_800_000_000,
+          activityKnown: true,
+        })}
+      />,
+    );
+    const row = document.querySelector('[data-channel-id="alpha"]');
+    expect(row).toHaveAccessibleName(/Archives in 3 hours$/);
+    act(() => vi.advanceTimersByTime(3_600_000));
+    expect(row).toHaveAccessibleName(/Archives in 2 hours$/);
   } finally {
     vi.useRealTimers();
   }

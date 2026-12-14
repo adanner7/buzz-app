@@ -1040,6 +1040,14 @@ export function ChannelInventory({
   useEffect(() => {
     if (needsActivity) return queries.channels.demandActivity?.();
   }, [needsActivity, queries.channels]);
+  // A temporary row's clock counts from its last activity, whatever the sort.
+  // It doesn't hold the first reveal: the clock appears once activity lands.
+  const temporaryRows = sidebarChannels.some(
+    (channel) => channel.ttlSeconds !== undefined,
+  );
+  useEffect(() => {
+    if (temporaryRows) return queries.channels.demandActivity?.();
+  }, [temporaryRows, queries.channels]);
   const startup = useSidebarStartup(
     queries,
     list,
