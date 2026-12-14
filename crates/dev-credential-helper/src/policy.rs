@@ -4,7 +4,7 @@
 /// Bumped when the request format or the set of served items changes.
 /// `just desktop me` installs one helper per protocol, so checkouts on
 /// different protocols each keep a helper that understands them.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// Largest value read or written, in either direction.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
