@@ -43,6 +43,7 @@ const TOP_INSET = 6;
 
 export type GutterArrivalCalloutProps = {
   anchorRef: RefObject<HTMLButtonElement | null>;
+  version: number;
   side: GutterArrivalSide;
   phase: GutterArrivalPhase;
   rows: readonly ChannelMessage[];
@@ -59,11 +60,16 @@ export type GutterArrivalCalloutProps = {
   interactive: boolean;
   onOpenRow(row: ChannelMessage): void;
   onDismiss(): void;
-  onPauseChange(source: "card-hover" | "card-focus", paused: boolean): void;
+  onPauseChange(
+    source: "card-hover" | "card-focus",
+    paused: boolean,
+    version?: number,
+  ): void;
 };
 
 export function GutterArrivalCallout({
   anchorRef,
+  version,
   side,
   phase,
   rows,
@@ -430,19 +436,42 @@ export function GutterArrivalCallout({
     }
     const stillFocused = card.contains(document.activeElement);
     if (!stillFocused) focusedItemIdRef.current = null;
-    onPauseChange("card-focus", stillFocused);
-  }, [interactive, visibleIdsKey, onPauseChange]);
+    onPauseChange("card-focus", stillFocused, version);
+  }, [interactive, visibleIdsKey, onPauseChange, version]);
 
-  // Clear card hover/focus pause flags if this callout unmounts while hovered.
+  // When an interactive callout is superseded into settling or unmounted while
+  // one of its items owns keyboard focus, transfer focus synchronously to its
+  // persistent gutter mark before React detaches the DOM node.
+  useLayoutEffect(() => {
+    if (!interactive) return;
+    const card = cardRef.current;
+    const anchor = anchorRef.current;
+    return () => {
+      const currentCard = cardRef.current ?? card;
+      const currentAnchor = anchorRef.current ?? anchor;
+      if (
+        currentCard &&
+        typeof document !== "undefined" &&
+        currentCard.contains(document.activeElement) &&
+        currentAnchor?.isConnected &&
+        isGutterPaneVisible(currentAnchor)
+      ) {
+        currentAnchor.focus({ preventScroll: true });
+      }
+    };
+  }, [interactive, anchorRef]);
+
+  // Clear card hover/focus pause flags scoped to this version if this callout
+  // unmounts or transitions out of interactive state while hovered/focused.
   useEffect(
     () => () => {
       if (interactive) {
         focusedItemIdRef.current = null;
-        onPauseChange("card-hover", false);
-        onPauseChange("card-focus", false);
+        onPauseChange("card-hover", false, version);
+        onPauseChange("card-focus", false, version);
       }
     },
-    [interactive, onPauseChange],
+    [interactive, onPauseChange, version],
   );
 
   if (!rows.length || typeof document === "undefined") return null;
@@ -481,10 +510,10 @@ export function GutterArrivalCallout({
           { "--arrival-origin-y": `${originYRef.current}px` } as CSSProperties
         }
         onPointerEnter={() => {
-          if (interactive) onPauseChange("card-hover", true);
+          if (interactive) onPauseChange("card-hover", true, version);
         }}
         onPointerLeave={() => {
-          if (interactive) onPauseChange("card-hover", false);
+          if (interactive) onPauseChange("card-hover", false, version);
         }}
         onFocus={(event) => {
           if (!interactive) return;
@@ -492,7 +521,7 @@ export function GutterArrivalCallout({
             (event.target as Element | null)?.closest<HTMLElement>(
               "[data-arrival-item]",
             )?.dataset.arrivalItem ?? null;
-          onPauseChange("card-focus", true);
+          onPauseChange("card-focus", true, version);
         }}
         onBlur={(event) => {
           if (
@@ -500,7 +529,7 @@ export function GutterArrivalCallout({
             !event.currentTarget.contains(event.relatedTarget as Node | null)
           ) {
             focusedItemIdRef.current = null;
-            onPauseChange("card-focus", false);
+            onPauseChange("card-focus", false, version);
           }
         }}
       >

@@ -280,7 +280,11 @@ export type GutterRunArrivalProps = Readonly<{
   getProgress(): number;
   subscribeProgress(listener: (ratio: number) => void): () => void;
   onDismiss(): void;
-  onPauseChange(source: ArrivalPauseSource, paused: boolean): void;
+  onPauseChange(
+    source: ArrivalPauseSource,
+    paused: boolean,
+    version?: number,
+  ): void;
 }>;
 
 export function GutterMarkRun({
@@ -675,11 +679,13 @@ export function GutterMarkRun({
           return false;
         }
       })();
-    if (markFocused) onArrivalPauseChange("mark-focus", true);
-    if (markHovered) onArrivalPauseChange("mark-hover", true);
+    if (markFocused)
+      onArrivalPauseChange("mark-focus", true, activeArrivalVersion);
+    if (markHovered)
+      onArrivalPauseChange("mark-hover", true, activeArrivalVersion);
     return () => {
-      onArrivalPauseChange("mark-focus", false);
-      onArrivalPauseChange("mark-hover", false);
+      onArrivalPauseChange("mark-focus", false, activeArrivalVersion);
+      onArrivalPauseChange("mark-hover", false, activeArrivalVersion);
     };
   }, [activeArrivalSide, activeArrivalVersion, onArrivalPauseChange]);
 
@@ -782,20 +788,36 @@ export function GutterMarkRun({
                   onPointerEnter={() => {
                     hoveredMarks.current[side] = true;
                     if (activeArrival)
-                      arrival?.onPauseChange("mark-hover", true);
+                      arrival?.onPauseChange(
+                        "mark-hover",
+                        true,
+                        activeArrival.version,
+                      );
                   }}
                   onPointerLeave={() => {
                     hoveredMarks.current[side] = false;
                     if (activeArrival)
-                      arrival?.onPauseChange("mark-hover", false);
+                      arrival?.onPauseChange(
+                        "mark-hover",
+                        false,
+                        activeArrival.version,
+                      );
                   }}
                   onFocus={() => {
                     if (activeArrival)
-                      arrival?.onPauseChange("mark-focus", true);
+                      arrival?.onPauseChange(
+                        "mark-focus",
+                        true,
+                        activeArrival.version,
+                      );
                   }}
                   onBlur={() => {
                     if (activeArrival)
-                      arrival?.onPauseChange("mark-focus", false);
+                      arrival?.onPauseChange(
+                        "mark-focus",
+                        false,
+                        activeArrival.version,
+                      );
                   }}
                   onClick={(event) => {
                     opener.current = event.currentTarget;
@@ -868,47 +890,47 @@ export function GutterMarkRun({
                 );
               })}
             </PreviewCard>
-            {activeArrival && arrival && (
-              <GutterArrivalCallout
-                key={`active:${activeArrival.version}`}
-                anchorRef={markRef}
-                side={side}
-                phase={activeArrival.phase}
-                rows={arrivalRows(activeArrival)}
-                contributions={contributions}
-                session={session}
-                profiles={profiles}
-                agentPubkeys={agentPubkeys}
-                resolveName={resolveName}
-                initialProgress={arrival.getProgress()}
-                subscribeProgress={arrival.subscribeProgress}
-                reducedMotion={arrival.reducedMotion}
-                interactive
-                onOpenRow={openRow}
-                onDismiss={arrival.onDismiss}
-                onPauseChange={arrival.onPauseChange}
-              />
-            )}
-            {exitingArrival && arrival && (
-              <GutterArrivalCallout
-                key={`settling:${exitingArrival.version}`}
-                anchorRef={markRef}
-                side={side}
-                phase={exitingArrival.phase}
-                rows={arrivalRows(exitingArrival)}
-                contributions={contributions}
-                session={session}
-                profiles={profiles}
-                agentPubkeys={agentPubkeys}
-                resolveName={resolveName}
-                initialProgress={0}
-                reducedMotion={arrival.reducedMotion}
-                interactive={false}
-                onOpenRow={openRow}
-                onDismiss={arrival.onDismiss}
-                onPauseChange={arrival.onPauseChange}
-              />
-            )}
+            {arrival &&
+              [
+                activeArrival
+                  ? { state: activeArrival, interactive: true as const }
+                  : null,
+                exitingArrival
+                  ? { state: exitingArrival, interactive: false as const }
+                  : null,
+              ]
+                .filter(
+                  (
+                    entry,
+                  ): entry is {
+                    state: GutterArrivalState;
+                    interactive: boolean;
+                  } => entry !== null,
+                )
+                .map(({ state, interactive }) => (
+                  <GutterArrivalCallout
+                    key={`arrival:${state.version}`}
+                    version={state.version}
+                    anchorRef={markRef}
+                    side={side}
+                    phase={state.phase}
+                    rows={arrivalRows(state)}
+                    contributions={contributions}
+                    session={session}
+                    profiles={profiles}
+                    agentPubkeys={agentPubkeys}
+                    resolveName={resolveName}
+                    initialProgress={interactive ? arrival.getProgress() : 0}
+                    subscribeProgress={
+                      interactive ? arrival.subscribeProgress : undefined
+                    }
+                    reducedMotion={arrival.reducedMotion}
+                    interactive={interactive}
+                    onOpenRow={openRow}
+                    onDismiss={arrival.onDismiss}
+                    onPauseChange={arrival.onPauseChange}
+                  />
+                ))}
           </Fragment>
         );
       })}

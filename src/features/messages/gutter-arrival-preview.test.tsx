@@ -658,7 +658,8 @@ it("coalesces bursts to newest 2 items + earlier footer, supersedes older seams,
   });
   expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
 
-  // A newer seam below supersedes an older active seam so at most one active callout exists.
+  // A newer seam below supersedes an older active seam so at most one active callout exists,
+  // and transfers keyboard focus from the superseded callout item to its persistent gutter mark.
   const b4 = makeMessage("b4", {
     createdAt: 1792152025,
     content: "Older seam active item",
@@ -668,6 +669,12 @@ it("coalesces bursts to newest 2 items + earlier footer, supersedes older seams,
   expect(
     document.querySelectorAll('[data-gutter-arrival="active"]'),
   ).toHaveLength(1);
+  const seamAMark = requireElement<HTMLButtonElement>("[data-gutter-side]");
+  const seamAItem = within(
+    requireElement<HTMLElement>('[data-gutter-arrival="active"]'),
+  ).getByRole("button", { name: /^Open thread: Older seam active item by / });
+  seamAItem.focus();
+  expect(document.activeElement).toBe(seamAItem);
   const dividerChat = makeMessage("chat-mid", {
     createdAt: 1792152030,
     content: "Regular chat message splitting runs",
@@ -678,6 +685,7 @@ it("coalesces bursts to newest 2 items + earlier footer, supersedes older seams,
     threadTitle: true,
   });
   h.update([...h.initialRows, b1, b2, b3, b3Cap, b4, dividerChat, newerSeam]);
+  expect(document.activeElement).toBe(seamAMark);
   const activeAfterNewSeam = document.querySelectorAll(
     '[data-gutter-arrival="active"]',
   );

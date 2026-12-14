@@ -51,7 +51,11 @@ export type GutterArrivalController = Readonly<{
   getProgress(): number;
   subscribeProgress(listener: (ratio: number) => void): () => void;
   dismiss(runId?: string): void;
-  setPaused(source: ArrivalPauseSource, paused: boolean): void;
+  setPaused(
+    source: ArrivalPauseSource,
+    paused: boolean,
+    version?: number,
+  ): void;
 }>;
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
@@ -400,10 +404,12 @@ export function useGutterArrivalPreview({
   );
 
   const setPaused = useCallback(
-    (source: ArrivalPauseSource, paused: boolean) => {
+    (source: ArrivalPauseSource, paused: boolean, version?: number) => {
+      const current = activeRef.current;
+      // Ignore stale pause/unpause events from a superseded callout version.
+      if (version !== undefined && current?.version !== version) return;
       if (paused) {
         pauseSources.current.add(source);
-        const current = activeRef.current;
         if (!current) return;
         const now = performance.now();
         if (current.phase === "exit") {
@@ -435,7 +441,6 @@ export function useGutterArrivalPreview({
 
       pauseSources.current.delete(source);
       if (pauseSources.current.size > 0) return;
-      const current = activeRef.current;
       if (!current?.paused) return;
       current.paused = false;
       current.remainingMs = Math.max(
