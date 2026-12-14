@@ -1772,7 +1772,7 @@
   --surface-sidebar-row-active: var(--accent-3);
   --affordance-sidebar-row-active-hover: var(--accent-4);
   --border-sidebar-row-active: var(--accent-8);
-  --border-row-control-active: var(--accent-overlay);
+  --border-row-control-active: var(--accent-11);
   /* Corner counts keep a dark fill and readable accent ink in both modes. */
   --surface-dock-count: var(--mono-2-dark);
   --text-dock-count: var(--accent-link-dark);
@@ -1830,7 +1830,7 @@
   --surface-sidebar-row-active: var(--accent-3);
   --affordance-sidebar-row-active-hover: var(--accent-4);
   --border-sidebar-row-active: var(--accent-8);
-  --border-row-control-active: var(--accent-overlay);
+  --border-row-control-active: var(--accent-11);
   /* Corner counts keep a dark fill and readable accent ink in both modes. */
   --surface-dock-count: var(--mono-2-dark);
   --text-dock-count: var(--accent-link-dark);

@@ -1184,8 +1184,8 @@ export const ROLE_GROUPS: RoleGroup[] = [
       {
         token: "border-row-control-active",
         variable: "--border-row-control-active",
-        pointsAt: "accent overlay",
-        use: "Subtle inset rim separating an active inline row control from its surrounding row chassis.",
+        pointsAt: "accent 11",
+        use: "High-contrast accent rim separating an active inline row control from its tinted row chassis.",
         status: "proposed",
         owner: "Channel sidebar",
       },

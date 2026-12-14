@@ -706,6 +706,18 @@ for (const family of accentFamilies) {
             `${family}/${level}/${mode}: --border-prominent on --affordance-sidebar-hover — ${ratio === null ? "unresolved color" : `${ratio.toFixed(3)}:1`}, needs 3:1`,
           );
       }
+      for (const surfaceRole of [
+        "--surface-sidebar-row-active",
+        "--affordance-sidebar-row-active-hover",
+      ]) {
+        const border = resolve(map, "--border-row-control-active");
+        const surface = resolve(map, surfaceRole);
+        const ratio = border && surface ? wcagRatio(border, surface) : null;
+        if (ratio === null || ratio < 3)
+          boundaryFailures.push(
+            `${family}/${level}/${mode}: --border-row-control-active on ${surfaceRole} — ${ratio === null ? "unresolved color" : `${ratio.toFixed(3)}:1`}, needs 3:1`,
+          );
+      }
       for (const baseRole of MESSAGE_ICON_ROLES) {
         for (const [role, surfaceRole] of [
           [baseRole, "--surface-message"],
@@ -753,7 +765,11 @@ const on = (foregrounds, grounds) =>
 const GROUNDED = [
   ["--text-sidebar-selected", "--surface-sidebar-selected"],
   ...on(
-    ["--text-standard", "--text-navigation-unread"],
+    [
+      "--text-standard",
+      "--text-navigation-unread",
+      "--border-row-control-active",
+    ],
     ["--surface-sidebar-row-active", "--affordance-sidebar-row-active-hover"],
   ),
   ["--text-sidebar-hover", "--affordance-sidebar-hover"],
