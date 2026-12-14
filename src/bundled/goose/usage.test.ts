@@ -714,6 +714,39 @@ describe("listing again", () => {
     ).toBe(false);
   });
 
+  it("saves no marker or listing into a cache it could not read", async () => {
+    const history = [
+      saved("mine", hours(1)),
+      saved("theirs", hours(2), hours(2), other),
+      ...old,
+    ];
+    const spawn = () => fakeSpawn({ home: "/home/test", page: 1, history });
+    // Another community, where theirs is another agent's: a marker.
+    const elsewhere = cacheOf();
+    await read(new GooseHistory(spawn()), elsewhere);
+    const ours = cacheOf();
+    const first = new GooseHistory(spawn());
+    await Promise.all([read(first, ours), read(first, ours, since, other)]);
+    // goose deleted theirs; after a start, elsewhere restores its marker,
+    // and our cache cannot be read once.
+    history.splice(1, 1);
+    const restarted = new GooseHistory(spawn());
+    await read(restarted, elsewhere);
+    vi.spyOn(ours, "load").mockRejectedValueOnce(new Error("timed out"));
+    const listedBefore = ours.entries.get(
+      `${JSON.stringify("~/.buzz")}#listed`,
+    );
+    await read(restarted, ours);
+    const prefix = JSON.stringify("~/.buzz");
+    expect(ours.entries.get(`${prefix}/theirs`)?.value).not.toHaveProperty(
+      "marker",
+    );
+    expect(ours.entries.get(`${prefix}#listed`)).toBe(listedBefore);
+    expect(await read(new GooseHistory(spawn()), ours, since, other)).toEqual([
+      "theirs",
+    ]);
+  });
+
   it("lists the whole period after a start when the cache kept no listing", async () => {
     const history = [saved("new", hours(1)), ...old];
     const usage = cacheOf();
@@ -786,7 +819,9 @@ it("keeps each community's sessions in its own cache, under a key no child works
   await read(agent);
   const load = vi.spyOn(ours, "load");
   await Promise.all([read(agent, ours), read(other, theirs)]);
-  expect(load).toHaveBeenCalledWith("goose", JSON.stringify("~/.buzz"));
+  expect(load).toHaveBeenCalledWith("goose", JSON.stringify("~/.buzz"), {
+    strict: true,
+  });
   expect((await read(agent, ours)).map((session) => session.id)).toEqual([
     "mine",
   ]);

@@ -175,6 +175,9 @@ type Workspace = {
   /** Per community's cache, the sessions it holds, as `held` (`at`, and
    * whether in full), so a cache is given only what it lacks. */
   stored: WeakMap<UsageCache, Map<string, string>>;
+  /** The caches that could not be read: what they hold is unknown, so
+   * nothing is saved over it as a marker, and they keep no listing. */
+  unread: WeakSet<UsageCache>;
   /** Changes when `reads` loses sessions its listing held, so a read under
    * way then does not take that listing over. */
   epoch: number;
@@ -257,7 +260,9 @@ async function restore(state: Workspace, key: string, usage: UsageCache) {
   const markers = new Set<string>();
   let missing = false;
   const stored = storedIn(state, usage);
-  const loaded = await usage.load<unknown>(HARNESS, JSON.stringify(key));
+  const loaded = await usage.load<unknown>(HARNESS, JSON.stringify(key), {
+    strict: true,
+  });
   for (const [id, { stamp, value: kept }] of loaded) {
     if (!id.startsWith(prefix)) continue;
     const value = kept as Saved;
@@ -321,6 +326,7 @@ function workspaceOf(history: GooseHistory, key: string) {
     members: new Map(),
     held: new WeakMap(),
     stored: new WeakMap(),
+    unread: new WeakSet(),
     epoch: 0,
   };
   workspaces.set(key, state);
@@ -429,7 +435,9 @@ async function listing(
               current.held.set(usage, listed);
             }
           },
-          () => {},
+          () => {
+            current.unread.add(usage);
+          },
         ),
       };
       current.restored.set(usage, restored);
@@ -476,8 +484,11 @@ async function listing(
     const member = (target: UsageCache, read: Read) =>
       !!read.owner && !!current.members.get(target)?.has(read.owner);
     const saveSettled = (sessionId: string, read: Read) => {
-      for (const target of targets)
-        save(target, sessionId, read, member(target, read));
+      for (const target of targets) {
+        const full = member(target, read);
+        if (!full && current.unread.has(target)) continue;
+        save(target, sessionId, read, full);
+      }
     };
     // Lists only what is new since the last listing, when it covers the
     // period and the same folders and lists the whole period daily; else
@@ -498,7 +509,7 @@ async function listing(
     // it holds all of the listing; false when it cannot. A cache made after
     // a purge takes none, so what was cleared stays cleared.
     const fill = (target: UsageCache) => {
-      if (target.purged) return false;
+      if (target.purged || current.unread.has(target)) return false;
       const stored = storedIn(current, target);
       let whole = true;
       for (const [sessionId, read] of current.reads) {

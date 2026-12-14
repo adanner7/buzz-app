@@ -80,8 +80,14 @@ export type Saved<T> = Readonly<{ stamp: string; value: T }>;
 /** What usage reads keep across restarts, for one community and viewer. A
  * cache: reads that cannot reach it read their sources instead. */
 export type UsageCache = Readonly<{
-  /** The kept entries whose keys start with `prefix`. */
-  load<T>(harness: string, prefix: string): Promise<Map<string, Saved<T>>>;
+  /** The kept entries whose keys start with `prefix`. A cache that cannot
+   * be read finds none, or with `strict` rejects, so a caller can tell it
+   * from an empty one. */
+  load<T>(
+    harness: string,
+    prefix: string,
+    options?: Readonly<{ strict?: boolean }>,
+  ): Promise<Map<string, Saved<T>>>;
   save(harness: string, key: string, stamp: string, value: unknown): void;
   /** Made after its scope was purged: what memory held before is not its. */
   purged?: boolean;
@@ -174,7 +180,11 @@ function scopeCache(scope: string): UsageCache {
   };
   return {
     purged: generation > 0,
-    load: <T>(harness: string, prefix: string) =>
+    load: <T>(
+      harness: string,
+      prefix: string,
+      { strict = false }: Readonly<{ strict?: boolean }> = {},
+    ) =>
       queue.writing
         .then(() =>
           usageDatabase().transact<Map<string, Saved<T>>>(
@@ -201,7 +211,10 @@ function scopeCache(scope: string): UsageCache {
             },
           ),
         )
-        .catch(() => new Map<string, Saved<T>>()),
+        .catch((error: unknown) => {
+          if (strict) throw error;
+          return new Map<string, Saved<T>>();
+        }),
     save(harness, key, stamp, value) {
       if (!current() || queue.failed) return;
       queue.timer ??= setTimeout(flush);
