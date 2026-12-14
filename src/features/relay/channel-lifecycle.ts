@@ -73,6 +73,7 @@ export function createChannelLifecycle({
   writer,
   viewer,
   relayAuthor,
+  rosterSigner = () => relayAuthor,
   canAccess,
   acceptDiscovery,
   removed,
@@ -82,6 +83,9 @@ export function createChannelLifecycle({
   writer?: RelayWriter | undefined;
   viewer: string;
   relayAuthor: string;
+  /** Who signs a channel's kind:39002: its membership authority (NIP-MA)
+   * where it has one, else the relay. */
+  rosterSigner?: ((id: string) => string) | undefined;
   canAccess(id: string): boolean;
   acceptDiscovery(events: readonly RelayEvent[]): void;
   removed(id: string): void;
@@ -161,7 +165,7 @@ export function createChannelLifecycle({
       kinds.map((kind) => ({
         kinds: [kind],
         ...(strong ? { consistency: "strong" as const } : {}),
-        authors: [relayAuthor],
+        authors: [kind === 39002 ? rosterSigner(id) : relayAuthor],
         "#d": [id],
         limit: 1,
         ...(member ? { "#p": [viewer] } : {}),
@@ -200,7 +204,13 @@ export function createChannelLifecycle({
     assertAccess(id);
     const events = records ?? (await read([39000, 39001, 39002], id, signal));
     assertAccess(id);
-    const settings = lifecycleSettings(events, id, viewer, relayAuthor);
+    const settings = lifecycleSettings(
+      events,
+      id,
+      viewer,
+      relayAuthor,
+      rosterSigner(id),
+    );
     const metadata = lifecycleRecord(events, 39000, id, relayAuthor);
     const archived =
       !!metadata && exactLifecycleTag(metadata, "archived") === "true";
@@ -446,7 +456,12 @@ export function createChannelLifecycle({
               read([39002], id, signal, true),
             ]);
             const channel = lifecycleRecord(metadata, 39000, id, relayAuthor);
-            const membership = lifecycleRecord(roster, 39002, id, relayAuthor);
+            const membership = lifecycleRecord(
+              roster,
+              39002,
+              id,
+              rosterSigner(id),
+            );
             if (membership && hasTag(membership, "p", viewer)) {
               acceptDiscovery(channel ? [channel, membership] : [membership]);
               return true;
@@ -558,7 +573,12 @@ export function createChannelLifecycle({
               const events = await reread(signal, () =>
                 read([39002], id, signal, true, true),
               );
-              const roster = lifecycleRecord(events, 39002, id, relayAuthor);
+              const roster = lifecycleRecord(
+                events,
+                39002,
+                id,
+                rosterSigner(id),
+              );
               if (roster && hasTag(roster, "p", viewer)) {
                 acceptDiscovery([roster]);
                 return;
@@ -568,7 +588,12 @@ export function createChannelLifecycle({
               const events = await reread(signal, () =>
                 read([kind], id, signal, action === "leave", true),
               );
-              const record = lifecycleRecord(events, kind, id, relayAuthor);
+              const record = lifecycleRecord(
+                events,
+                kind,
+                id,
+                kind === 39002 ? rosterSigner(id) : relayAuthor,
+              );
               if (action === "auto-join-on" || action === "auto-join-off") {
                 // Readback is the bare effective-state tag, not the written value.
                 if (
