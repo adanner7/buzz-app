@@ -113,8 +113,9 @@ export function createIdentityArchives(
   let backgroundRead = false;
   // A read in flight across a reconnect may predate a change; retire its result.
   let retire = false;
-  // The current read's result even when retired; only confirmation uses it.
-  let lastRead: readonly string[] | undefined;
+  // The current read's own result, kept even when retired; only confirmation
+  // uses it. Each read has its own, so a later read can't erase an earlier one.
+  let currentRead: { archived?: readonly string[] } | undefined;
   let controller: AbortController | undefined;
   let pending: Promise<void> | undefined;
   // Keep only the ordering fence across cache clears; never revive old contents.
@@ -137,7 +138,8 @@ export function createIdentityArchives(
   function settle(next: IdentityArchiveSnapshot) {
     const stale = retire && !next.transient;
     retire = false;
-    if (next.status === "ready") lastRead = next.archived;
+    if (next.status === "ready" && currentRead)
+      currentRead.archived = next.archived;
     publish(stale ? retired(next) : next);
   }
   function refresh(background = false): Promise<void> {
@@ -146,7 +148,7 @@ export function createIdentityArchives(
     if (!background) backgroundRead = false;
     if (pending) return pending;
     retire = false;
-    lastRead = undefined;
+    currentRead = {};
     backgroundRead = background;
     const owned = new AbortController();
     controller = owned;
@@ -372,10 +374,13 @@ export function createIdentityArchives(
     }
     // A read started before acceptance cannot confirm it; a failed re-read stays unknown.
     await pending;
-    await refresh();
+    const confirming = refresh();
+    const read = currentRead;
+    await confirming;
     if (closed) throw new Error("Archive request was interrupted");
-    // This read's result, even if a reconnect retired it for other consumers.
-    if (lastRead?.includes(target) !== (action === "archive"))
+    // This read's result, even if a reconnect retired it for other consumers
+    // or another read started after it.
+    if (read?.archived?.includes(target) !== (action === "archive"))
       throw (
         uncertain ?? new Error("The relay did not confirm the change. Retry.")
       );
@@ -393,7 +398,7 @@ export function createIdentityArchives(
   }
   function stopRead() {
     retire = false;
-    lastRead = undefined;
+    currentRead = undefined;
     controller?.abort();
     controller = undefined;
     pending = undefined;
