@@ -1182,6 +1182,14 @@ export const ROLE_GROUPS: RoleGroup[] = [
         owner: "Channel sidebar",
       },
       {
+        token: "border-row-control-active",
+        variable: "--border-row-control-active",
+        pointsAt: "accent overlay",
+        use: "Subtle inset rim separating an active inline row control from its surrounding row chassis.",
+        status: "proposed",
+        owner: "Channel sidebar",
+      },
+      {
         token: "affordance-sidebar-hover",
         variable: "--affordance-sidebar-hover",
         pointsAt: "accent 2 light / accent 3 dark",

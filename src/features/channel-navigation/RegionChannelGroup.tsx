@@ -382,7 +382,7 @@ function TeamRowControl({
   const button = (
     <Button
       ref={ref}
-      variant="subtle"
+      variant="row-control"
       size="xs"
       data-team-row-control=""
       data-icon={hasIcon(control.icon) ? "" : undefined}
