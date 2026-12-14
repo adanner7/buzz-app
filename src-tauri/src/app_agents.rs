@@ -2640,7 +2640,7 @@ mod tests {
         event.verify().unwrap();
         assert_eq!(event.pubkey.to_hex(), key.pubkey());
 
-        let (origin, read) = answer_once("429 Too Many Requests", "{}".into()).await;
+        let (origin, read) = answer_once("429 Too Many Requests", "{}").await;
         let relay = AppAgent {
             relay: origin,
             ..agent.clone()
@@ -2649,7 +2649,7 @@ mod tests {
         assert_eq!(send(&relay, admission, signed.clone(), true).await, "retry");
         read.await.unwrap();
 
-        let (origin, read) = answer_once("200 OK", "{}".into()).await;
+        let (origin, read) = answer_once("200 OK", "{}").await;
         let relay = AppAgent {
             relay: origin,
             ..agent.clone()
