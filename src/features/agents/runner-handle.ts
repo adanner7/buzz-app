@@ -262,6 +262,7 @@ function createRunnerAttention(
   key: AgentKey,
   lifetime: AbortSignal,
   wakeControls: RunnerWakeControls,
+  wake?: string,
 ): AgentAttention {
   const record = () => host.record(key);
   return guarded(
@@ -411,7 +412,17 @@ function createRunnerAttention(
           },
           true,
           undefined,
-          value === null ? { ...options.removal, actor: "agent" } : undefined,
+          value === null
+            ? {
+                ...options.removal,
+                actor: "agent",
+                ...(wake &&
+                !options.removal?.channel &&
+                !options.removal?.session
+                  ? { wake }
+                  : {}),
+              }
+            : undefined,
         );
         return { ...(await show(after, slug, seconds())), existed };
       },
@@ -430,6 +441,7 @@ export function createRunnerHandle(
   work?: ReturnType<LocalAgentActivity["begin"]>,
   // Taken now, as a type change replaces the controller.
   lifetime = runner.controller.signal,
+  wake?: string,
 ): AgentHandle {
   const protection = host.protection?.(agent);
   const settings = run ? host.settings?.() : undefined;
@@ -744,7 +756,13 @@ export function createRunnerHandle(
         else runner.notes.delete(channelId);
         return notes.map((note) => note.text);
       },
-      attention: createRunnerAttention(host, agent.key, lifetime, wakeControls),
+      attention: createRunnerAttention(
+        host,
+        agent.key,
+        lifetime,
+        wakeControls,
+        wake,
+      ),
     },
     () => lifetime.throwIfAborted(),
   );
