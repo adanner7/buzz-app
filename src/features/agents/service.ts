@@ -252,10 +252,12 @@ import {
   recordKey,
   sameTimerState,
   savedTimerMoved,
-  type SaveCondition,
+  type SaveOnto,
   type SavedTimer,
+  asSaved,
   timerIn,
   timerMoved,
+  withTimerOnto,
   recordText,
   readTeams,
   readUnfinished,
@@ -1423,19 +1425,26 @@ export class AgentsService extends Service implements Agents {
         this.agentChange(key, apply, checked, revision),
       changeTimer: (key, slug, apply, current, revision) => {
         // The timer as this copy has it when the change applies, which its
-        // own earlier writes saved.
+        // own earlier writes saved, and the record the change makes.
         let seen: SavedTimer | undefined;
+        let ours: AgentRecord | undefined;
         return this.agentChange(
           key,
           (record) => {
-            seen = timerIn(record, slug);
-            return apply(record);
+            seen = timerIn(asSaved(record), slug);
+            ours = apply(record);
+            return ours;
           },
           undefined,
           revision,
-          // Recheck that this copy still holds it last, just before saving.
-          (saved) =>
-            (!seen?.object || !timerMoved(saved, key, slug, seen)) && current(),
+          // Only this timer is saved onto what another copy may have saved
+          // since; this copy still holding it is checked last.
+          (saved, value) => {
+            if (seen?.object && timerMoved(saved, key, slug, seen))
+              return false;
+            if (!current()) return false;
+            return (ours && withTimerOnto(saved, key, slug, ours)) ?? value;
+          },
         );
       },
       changing: (key) => this.changing.has(key),
@@ -7360,7 +7369,7 @@ export class AgentsService extends Service implements Agents {
     writer?: "agent" | "owner",
     checked?: boolean,
     revision?: Revision,
-    until?: SaveCondition,
+    until?: SaveOnto,
   ): Promise<AgentRecord | null> {
     // An unreadable record is removed only at the revision shown when the
     // change was asked for, never at one that replaced it since, even while
@@ -7514,7 +7523,7 @@ export class AgentsService extends Service implements Agents {
     apply: (record: AgentRecord) => AgentRecord | Promise<AgentRecord>,
     checked?: boolean,
     revision?: Revision,
-    until?: SaveCondition,
+    until?: SaveOnto,
   ) {
     const record = await this.change(
       key,
@@ -7546,7 +7555,7 @@ export class AgentsService extends Service implements Agents {
       const shown = record?.timers?.[slug];
       if (!record || (shown && !sameTimerState(shown, seen))) return false;
       const saved = await savedTimerMoved(this.storage, key, slug, {
-        ...timerIn(record, slug),
+        ...timerIn(asSaved(record), slug),
         state: seen,
       });
       // Its turn came after a change to it here, which now decides.
@@ -7594,7 +7603,7 @@ export class AgentsService extends Service implements Agents {
     key: AgentKey,
     base: AgentRecord | undefined,
     given: AgentRecord | null,
-    until?: SaveCondition,
+    until?: SaveOnto,
   ) {
     if (given === base) return;
     const next = given && key !== pubkeyOf(key) ? ownRecord(key, given) : given;

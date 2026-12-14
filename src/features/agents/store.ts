@@ -34,10 +34,10 @@ export type AgentStore = Readonly<{
   /** Reads saved entries under a prefix without changing this program's copy. */
   scan(prefix: string): Promise<Record<string, string>>;
   /** Saves `value` under `key`; null removes the key. With `until`, once
-   * this program's earlier writes are done the key is read as saved, and the
-   * write is dropped, rejecting with `StaleWrite`, unless `until` holds for
-   * what was read. */
-  set(key: string, value: string | null, until?: SaveCondition): Promise<void>;
+   * this program's earlier writes are done the key is read as saved, and
+   * what `until` makes of that and `value` is saved instead; when it gives
+   * false the write is dropped, rejecting with `StaleWrite`. */
+  set(key: string, value: string | null, until?: SaveOnto): Promise<void>;
   /** Saves `value` only if no program saved a value under `key`. Resolves
    * with the value then kept: `value`, or what another program saved first. */
   add(key: string, value: string): Promise<string>;
@@ -46,8 +46,12 @@ export type AgentStore = Readonly<{
   revision?(): number;
 }>;
 
-/** Whether a write still applies to what its key holds as saved now. */
-export type SaveCondition = (saved: string | null) => boolean;
+/** What a write saves onto its key as saved now: `value`, another value, or
+ * false when it no longer applies. */
+export type SaveOnto = (
+  saved: string | null,
+  value: string | null,
+) => string | null | false;
 /** A write dropped because what it was for no longer held when it reached
  * storage. */
 export class StaleWrite extends Error {
@@ -93,10 +97,11 @@ export function localStore(
             return value === null ? [] : [[key, value]];
           }),
       ),
-    set: async (key: string, value: string | null, until?: SaveCondition) => {
-      if (until && !until(storage.getItem(key))) throw new StaleWrite();
-      if (value === null) storage.removeItem(key);
-      else storage.setItem(key, value);
+    set: async (key: string, value: string | null, until?: SaveOnto) => {
+      const saved = until ? until(storage.getItem(key), value) : value;
+      if (saved === false) throw new StaleWrite();
+      if (saved === null) storage.removeItem(key);
+      else storage.setItem(key, saved);
     },
     add: async (key: string, value: string) => {
       const held = storage.getItem(key);
@@ -265,9 +270,13 @@ function legacyRecords(storage: AgentStore): Record<string, AgentRecord> {
   return (stored as Stored).agents;
 }
 
+/** `live` keeps a saved handoff as handing-off, for a record a running
+ * program writes back; read at start, it is uncertain, as no turn here is
+ * still running it. */
 function readRecord(
   key: AgentKey,
   record: AgentRecord | undefined,
+  live = false,
 ): AgentRecord | undefined {
   if (!AGENT_KEY.test(key) || record?.pubkey !== key) return undefined;
   const attention: Record<string, AttentionObject> = {};
@@ -363,7 +372,7 @@ function readRecord(
       [state?.armedAt, state?.nextDue, state?.used].every(Number.isSafeInteger)
     )
       timers[slug] =
-        state.delivery === "handing-off"
+        state.delivery === "handing-off" && !live
           ? { ...state, delivery: "uncertain" }
           : state;
   return {
@@ -568,7 +577,7 @@ function skippedValue(
 export async function writeRecord(
   storage: AgentStore,
   record: AgentRecord,
-  until?: SaveCondition,
+  until?: SaveOnto,
 ) {
   const text = recordText(record);
   const key = recordKey(record.pubkey);
@@ -678,6 +687,33 @@ export async function savedTimerMoved(
   seen: SavedTimer,
 ) {
   return timerMoved(await storage.read(recordKey(key)), key, slug, seen);
+}
+/** The record as saving it and reading it back gives it, as `timerMoved`
+ * compares: an active Interest, for one, is saved without `paused`. */
+export function asSaved(record: AgentRecord) {
+  return readRecord(record.pubkey, JSON.parse(recordText(record))) ?? record;
+}
+/** `ours`'s timer at `slug`, its object and run state, saved onto the
+ * record saved as `text`, keeping everything else as saved there. Undefined
+ * when nothing readable is saved. */
+export function withTimerOnto(
+  text: string | null,
+  key: AgentKey,
+  slug: string,
+  ours: AgentRecord,
+): string | undefined {
+  // Another timer's handoff, perhaps running here, is written back as it is.
+  const saved = readRecord(key, parsed(text) as AgentRecord | undefined, true);
+  if (!saved) return undefined;
+  const { [slug]: _object, ...attention } = saved.attention;
+  const { [slug]: _state, ...timers } = saved.timers ?? {};
+  const object = ours.attention[slug];
+  const state = ours.timers?.[slug];
+  return recordText({
+    ...saved,
+    attention: object ? { ...attention, [slug]: object } : attention,
+    timers: state ? { ...timers, [slug]: state } : timers,
+  });
 }
 /** As `savedTimerMoved`, in the record saved as `text`. */
 export function timerMoved(

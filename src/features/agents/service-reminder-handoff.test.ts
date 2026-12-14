@@ -1025,3 +1025,160 @@ it.each(["rearmed", "given an earlier deadline", "put back"] as const)(
     }
   },
 );
+
+it("keeps another copy's disable of a second reminder saved while the first ran", async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const { disk: shared, open } = sharedFiles();
+  const turn = gate();
+  const first = await setup({ identities: [echo], storage: open() });
+  try {
+    first.run.mockImplementation(async ({ trigger }) => {
+      if (trigger.type === "timer") await turn.promise;
+    });
+    await first.service.save(bot, {
+      attentionEnabled: true,
+      attention: {
+        "watch/a": timer,
+        "watch/b": { ...timer, interval_secs: 3_600 },
+      } as never,
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(first.run).toHaveBeenCalledOnce());
+    // The other copy, reading the file fresh, turns B off.
+    const theirs = JSON.parse(shared.get(record) ?? "{}");
+    theirs.attention["watch/b"].value.enabled = false;
+    shared.set(record, JSON.stringify(theirs));
+    turn.resolve();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const saved = JSON.parse(shared.get(record) ?? "{}");
+    expect(saved.attention["watch/b"].value.enabled).toBe(false);
+    expect(saved.timers["watch/a"]).toEqual({
+      armedAt: 1_000,
+      nextDue: 1_120,
+      used: 1,
+    });
+  } finally {
+    turn.resolve();
+    await first.ctx.fiber.dispose();
+  }
+  const reopened = await setup({ identities: [echo], storage: open() });
+  try {
+    expect(
+      reopened.service.find(bot)?.attention["watch/b"]?.value,
+    ).toMatchObject({ enabled: false });
+    expect(reopened.service.find(bot)?.timers["watch/a"]).toEqual({
+      armedAt: 1_000,
+      nextDue: 1_120,
+      used: 1,
+    });
+  } finally {
+    await reopened.ctx.fiber.dispose();
+  }
+});
+
+it.each([
+  "puts back an unstarted reminder",
+  "settles a delivered reminder",
+] as const)(
+  "%s after this copy pauses then resumes its Interest",
+  async (outcome) => {
+    const resume = async (f: Fixture) => {
+      for (const paused of [true, false])
+        await f.service.save(bot, {
+          attention: {
+            "interest/default": {
+              type: "interest",
+              instructions: "Be brief.",
+              paused,
+            },
+          } as never,
+        });
+    };
+    if (outcome === "puts back an unstarted reminder") {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      let recovered = false;
+      const { f, files } = await unstarted(() => recovered);
+      try {
+        recovered = true;
+        await resume(f);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(files.get(record)).not.toContain("handing-off");
+        await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+      } finally {
+        warn.mockRestore();
+        await f.ctx.fiber.dispose();
+      }
+      return;
+    }
+    vi.useFakeTimers({ now: 1_000_000 });
+    const turn = gate();
+    const { files, storage } = disk();
+    const f = await setup({ identities: [echo], storage });
+    try {
+      f.run.mockImplementation(async ({ trigger }) => {
+        if (trigger.type === "timer") await turn.promise;
+      });
+      await f.service.save(bot, {
+        attentionEnabled: true,
+        attention: { "watch/tick": timer },
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+      await resume(f);
+      turn.resolve();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(files.get(record)).not.toContain("handing-off");
+      expect(files.get(record)).toContain('"used":1');
+      expect(
+        f.service.find(bot)?.timers["watch/tick"]?.delivery,
+      ).toBeUndefined();
+    } finally {
+      turn.resolve();
+      await f.ctx.fiber.dispose();
+    }
+  },
+);
+
+it("keeps another reminder's handoff as saved when one running beside it settles", async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const a = gate();
+  const b = gate();
+  const { files, storage } = disk();
+  const f = await setup({ identities: [echo], storage });
+  try {
+    f.run.mockImplementation(async ({ trigger }) => {
+      if (trigger.type === "timer")
+        await (trigger.slug === "watch/a" ? a : b).promise;
+    });
+    await f.service.save(bot, {
+      attentionEnabled: true,
+      attention: {
+        "interest/other": { type: "interest", instructions: "Also." },
+        "watch/a": timer,
+        "watch/b": { ...timer, interest_id: "other" },
+      } as never,
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(f.run).toHaveBeenCalledTimes(2));
+    const timers = () => JSON.parse(files.get(record) ?? "{}").timers;
+    expect(timers()["watch/b"].delivery).toBe("handing-off");
+    a.resolve();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(timers()["watch/a"].delivery).toBeUndefined();
+    expect(timers()["watch/b"]).toMatchObject({
+      used: 1,
+      delivery: "handing-off",
+    });
+    b.resolve();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(timers()["watch/b"]).toEqual({
+      armedAt: 1_000,
+      nextDue: 1_120,
+      used: 1,
+    });
+  } finally {
+    a.resolve();
+    b.resolve();
+    await f.ctx.fiber.dispose();
+  }
+});

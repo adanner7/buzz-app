@@ -25,7 +25,7 @@ import {
   ARCHIVE_UNCHECKED_KEY,
   RECORD_PREFIX,
   STORAGE_KEY,
-  type SaveCondition,
+  type SaveOnto,
   StaleWrite,
   TEAMS_KEY,
   UNFINISHED_KEY,
@@ -229,23 +229,26 @@ export function fileStore(
     key: string,
     value: string | null,
     absent = false,
-    until?: SaveCondition,
+    until?: SaveOnto,
   ) => {
     const same = pending.get(key)?.catch(() => {});
     const before = absent
       ? (same ?? Promise.resolve())
       : Promise.all([queue, same]);
     const next = before.then(async () => {
-      // As saved now, not as this program last saved it: another program
-      // may have written it since.
-      if (until && !until(read ? await read(key) : (durable.get(key) ?? null)))
-        throw new StaleWrite();
-      return absent && value !== null ? add(key, value) : save(key, value);
+      // Onto what is saved now, not what this program last saved: another
+      // program may have written it since.
+      const saved = until
+        ? until(read ? await read(key) : (durable.get(key) ?? null), value)
+        : value;
+      if (saved === false) throw new StaleWrite();
+      if (absent && saved !== null) return (await add(key, saved)) ?? saved;
+      await save(key, saved);
+      return saved;
     });
     pending.set(key, next);
     const done = next.then(
-      (held) => {
-        const kept = held ?? value;
+      (kept) => {
         if (kept === null) durable.delete(key);
         else durable.set(key, kept);
         if (pending.get(key) !== next) return kept;
@@ -295,7 +298,7 @@ export function fileStore(
             [...durable].filter(([key]) => key.startsWith(prefix)),
           );
     },
-    set: async (key: string, value: string | null, until?: SaveCondition) => {
+    set: async (key: string, value: string | null, until?: SaveOnto) => {
       if (value === null) items.delete(key);
       else items.set(key, value);
       revision++;

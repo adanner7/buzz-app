@@ -263,13 +263,15 @@ it("drops a conditional write that no longer holds for what is saved, keeping a 
     read,
   );
   // Another program saves "theirs" before this program's write gets its turn.
-  const until = vi.fn((saved: string | null) => saved === "old");
+  const until = vi.fn((saved: string | null, value: string | null) =>
+    saved === "old" ? value : false,
+  );
   const ahead = storage.set("b", "first");
   native.saved.set("a", "theirs");
   const stale = storage.set("a", "mine", until);
   const later = storage.set("a", "later");
   await expect(stale).rejects.toBeInstanceOf(StaleWrite);
-  expect(until).toHaveBeenCalledWith("theirs");
+  expect(until).toHaveBeenCalledWith("theirs", "mine");
   await ahead;
   await later;
   expect(native.saved.get("a")).toBe("later");
