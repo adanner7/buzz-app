@@ -2639,7 +2639,8 @@ function ThreadMessages({
         });
         if (opened)
           setDisclosedTargets(
-            (current) => new Set([...current].filter((id) => !ids.includes(id))),
+            (current) =>
+              new Set([...current].filter((id) => !ids.includes(id))),
           );
       };
       const message = (
