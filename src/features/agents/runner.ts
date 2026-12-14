@@ -661,6 +661,8 @@ export type RunnerMember = Readonly<{
 export type RunnerHost = RunnerHandleHost & {
   /** Session controls refresh when this copy gains or loses native custody. */
   ownershipChanged?(): void;
+  /** A timer handoff stopped settling here, so its outcome may be unknown. */
+  timerHandoffsChanged?(): void;
   /** A failed watch read set or cleared its retry status. */
   watchReadFailuresChanged(): void;
   transitionChanged?(pubkey: string): void;
@@ -850,9 +852,12 @@ export class AgentRunners {
   private readonly readAddressable = new WeakMap<RelayEvent, boolean>();
   private readonly sourceJobs = new Map<Job, string>();
   private readonly failedSources = new WeakSet<AttentionObject>();
+  /** Handoffs whose turn this copy is still running or settling. */
+  private readonly handingOff = new Set<symbol>();
+  /** A timer occurrence whose turn failed to start, retried after `after`. */
   private readonly timerHandoffRetry = new WeakMap<
     AttentionObject,
-    { after: number; delay: number }
+    { due: number; after: number; delay: number }
   >();
   /** Wakes whose failure to start was reported, until one of their turns
    * starts again, so a failing repeat reports once. */
@@ -3583,7 +3588,7 @@ export class AgentRunners {
         changed = { ...changed, [object.slug]: { seen: saved, next: state } };
       if (
         now < state.nextDue ||
-        now < (this.timerHandoffRetry.get(object)?.after ?? 0) ||
+        this.retryWaits(object, state, now) ||
         timerSpent(timer, state, now)
       )
         continue;
@@ -3636,6 +3641,21 @@ export class AgentRunners {
         revision: this.host.revision?.(agent.key, object.slug),
       },
     };
+  }
+
+  /** Whether a timer's handoff is one this copy is still running or settling;
+   * any other has an unknown outcome here, as after a restart. */
+  handoffActive(state: TimerState) {
+    return (
+      timerHandoffId in state &&
+      this.handingOff.has((state as HandoffTimerState)[timerHandoffId])
+    );
+  }
+  /** Whether the occurrence due now waits out its own failed start; a later
+   * occurrence, as after a cancel, starts on time. */
+  private retryWaits(object: AttentionObject, state: TimerState, now: number) {
+    const retry = this.timerHandoffRetry.get(object);
+    return retry?.due === state.nextDue && now < retry.after;
   }
 
   /** The id wake_list gives a waiting job, stable while it waits. */
@@ -3755,7 +3775,7 @@ export class AgentRunners {
       // Held: waiting on something other than its turn in the lanes.
       const [waits, reason] = interestPaused(agent.attention, interest)
         ? ["held", "Its Interest is paused."]
-        : now < (this.timerHandoffRetry.get(object)?.after ?? 0)
+        : this.retryWaits(object, state, now)
           ? ["held", "Retries shortly after its start failed."]
           : this.host.changing(agent.key)
             ? ["held", "Waits for an attention change to save."]
@@ -4348,6 +4368,7 @@ export class AgentRunners {
       const current = () => !signal.aborted && stillReady();
       if (trigger.type !== "timer" || !timerHandoff || !current()) return false;
       const { slug, timer } = trigger;
+      this.handingOff.add(timerHandoff.next[timerHandoffId]);
       timerHandoffWrite = this.host.change(agent.key, (record) => {
         const state = timerState(timer, record.timers?.[slug], seconds());
         if (!current() || !sameTimerState(state, timerHandoff.due))
@@ -4749,9 +4770,14 @@ export class AgentRunners {
           const object = job.matched?.object;
           if (object && attempted) this.timerHandoffRetry.delete(object);
           if (object && !attempted && !lifetime.aborted) {
+            const due = timerHandoff.due.nextDue;
             const prior = this.timerHandoffRetry.get(object);
-            const delay = Math.min(300, prior ? prior.delay * 2 : 5);
+            const delay = Math.min(
+              300,
+              prior?.due === due ? prior.delay * 2 : 5,
+            );
             this.timerHandoffRetry.set(object, {
+              due,
               after: seconds() + delay,
               delay,
             });
@@ -4806,6 +4832,8 @@ export class AgentRunners {
               await new Promise((resolve) => setTimeout(resolve, delay * 1000));
             }
           }
+          if (this.handingOff.delete(timerHandoff.next[timerHandoffId]))
+            this.host.timerHandoffsChanged?.();
         }
         if (
           lifetime.aborted ||

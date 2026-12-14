@@ -407,3 +407,85 @@ it("lists a timer occurrence waiting out its setup backoff as held, not queued",
   await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
   for (const release of held) release();
 });
+
+it("starts the occurrence after a cancelled one on time, not after its backoff", async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const root = "e".repeat(64);
+  const lookup = vi.fn(async (): Promise<unknown[]> => []);
+  const files = new Map<string, string>();
+  const storage = fileStore(
+    new Map(),
+    async (key, value) => {
+      if (value === null) files.delete(key);
+      else files.set(key, value);
+    },
+    undefined,
+    async (key) => files.get(key) ?? null,
+  );
+  const { service, run, emit } = await setup({
+    identities: [echo],
+    storage,
+    extend: ({ native }) => {
+      const query = native.query.getMockImplementation();
+      native.query.mockImplementation(async (member, filters) =>
+        (filters as ReadFilter[]).some((f) => f.ids?.includes(root))
+          ? (lookup() as never)
+          : ((await query?.(member, filters)) ?? []),
+      );
+    },
+  });
+  await service.save(bot, {
+    attentionEnabled: true,
+    attention: {
+      "watch/channel": null,
+      "watch/a": {
+        type: "event",
+        interest_id: "a",
+        enabled: true,
+        since: 1,
+        channels: [channel],
+        kinds: [9],
+      },
+      "watch/tick": {
+        type: "timer",
+        interest_id: "t",
+        prompt: "tick",
+        enabled: true,
+        interval_secs: 60,
+        armed_at: 1_000,
+        max_occurrences: 10,
+        expires_at: null,
+        channel,
+        root,
+      },
+    } as never,
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  const held: (() => void)[] = [];
+  run.mockImplementation(
+    () => new Promise<void>((resolve) => held.push(resolve)),
+  );
+  emit({ events: [event("e1", { content: "e1", created_at: 101 })] });
+  await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+  const attention = run.mock.calls[0]?.[0].agent.attention;
+  if (!attention) throw new Error("Expected a run");
+  // Its start fails at 1060 and again after 5, 10, 20 and 40 seconds, so
+  // the next retry waits 80 seconds, until 1215.
+  await vi.advanceTimersByTimeAsync(60_000);
+  for (const [calls, wait] of [
+    [1, 5],
+    [2, 10],
+    [3, 20],
+    [4, 40],
+  ] as const) {
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(calls));
+    await vi.advanceTimersByTimeAsync(wait * 1_000);
+  }
+  await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(5));
+  attention.cancelWake("timer/tick@1060");
+  const next = Math.floor(Date.now() / 1_000) + 60;
+  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(6));
+  expect(Math.floor(Date.now() / 1_000)).toBeLessThan(next + 2);
+  for (const release of held) release();
+});

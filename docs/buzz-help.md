@@ -106,7 +106,7 @@ if that desktop app is up and running.
   yourself. Your change is saved as the agent, and Buzz won't save over a
   change the agent made after you opened the memory. `core` can be edited but
   not deleted, and hosted agents' memory stays read-only.
-- **Attention**: lets agents follow things with Interests, watches and timers. A timer repeats on a time interval or at a specific time. After a desktop restart, Buzz can run a reminder that was still waiting to reach its harness. If the timer says **Delivery uncertain**, check the conversation. Buzz leaves that occurrence alone.
+- **Attention**: lets agents follow things with Interests, watches and timers. A timer repeats on a time interval or at a specific time. After a desktop restart, Buzz can run a reminder that was still waiting to reach its harness. If the timer says **Delivery uncertain**, after a restart or after another copy of Buzz took over the agent, check the conversation. Buzz leaves that occurrence alone. A reminder that can't start is retried, at most 5 minutes apart, until it starts or you cancel its wake; cancelling skips that occurrence, and the next one starts on time.
 - **Huddles**: voice calls in a channel or DM, which your own agents can join.
 - **Workflows**: automations that run in a channel on a message, reaction,
   schedule or webhook.

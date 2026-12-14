@@ -430,6 +430,8 @@ const PRESENCE_MS = 60_000;
 /** The most agents one presence event names. */
 const PRESENCE_BATCH = 256;
 const EMPTY = Object.freeze({});
+/** Each saved timers object as shown, kept so the snapshot stays stable. */
+const shownTimers = new WeakMap<object, NonNullable<AgentRecord["timers"]>>();
 const blank = (key: AgentKey): AgentRecord => ({
   pubkey: key,
   attention: EMPTY,
@@ -1219,6 +1221,7 @@ export class AgentsService extends Service implements Agents {
         if (identity) this.followType(identity);
         this.notify();
       },
+      timerHandoffsChanged: () => this.update(),
       ready: (key) => this.ready(key),
       reloading: (key) => this.reloading(key),
       settle: async (agent, signal, gateway) => {
@@ -7528,6 +7531,36 @@ export class AgentsService extends Service implements Agents {
     const { [key]: _, ...others } = this.records;
     this.records = next ? { ...others, [key]: next } : others;
   }
+  /** The agent's timers as shown: a handoff no turn here is still running or
+   * settling has an unknown outcome, as it has after a restart (readRecord).
+   * Only the view changes; the saved state stays as it is. */
+  private timersShown(timers: AgentRecord["timers"] = EMPTY) {
+    const runners = runnersOf(this);
+    const unknown = Object.entries(timers).filter(
+      ([, state]) =>
+        state.delivery === "handing-off" && !runners.handoffActive(state),
+    );
+    if (!unknown.length) return timers;
+    // A handoff that stopped settling never starts again, so a shown copy
+    // stays right until another one stops.
+    const prior = shownTimers.get(timers);
+    if (
+      prior &&
+      unknown.every(([slug]) => prior[slug]?.delivery === "uncertain")
+    )
+      return prior;
+    const shown = Object.freeze({
+      ...timers,
+      ...Object.fromEntries(
+        unknown.map(([slug, state]) => [
+          slug,
+          { ...state, delivery: "uncertain" as const },
+        ]),
+      ),
+    });
+    shownTimers.set(timers, shown);
+    return shown;
+  }
   /** The agent's timers' run state as its timers go by: saved, with the
    * progress still being saved. */
   private timersOf(key: AgentKey) {
@@ -7920,7 +7953,7 @@ export class AgentsService extends Service implements Agents {
       ...(executionBinding ? { executionBinding } : {}),
       attention: record.attention,
       skipped: record.skipped ?? EMPTY,
-      timers: record.timers ?? EMPTY,
+      timers: this.timersShown(record.timers),
       ...(record.sourceRuns ? { sourceRuns: record.sourceRuns } : {}),
       attentionHistory: record.attentionHistory,
       attentionEnabled: this.attentionRuns(identity.key, record),
@@ -8618,7 +8651,7 @@ export class AgentsService extends Service implements Agents {
             JSON.stringify(this.executions.read(identity.key)) &&
           prior.attention === record.attention &&
           prior.skipped === (record.skipped ?? EMPTY) &&
-          prior.timers === (record.timers ?? EMPTY) &&
+          prior.timers === this.timersShown(record.timers) &&
           prior.sourceRuns === record.sourceRuns &&
           prior.attentionHistory === record.attentionHistory &&
           prior.attentionEnabled === this.attentionRuns(identity.key, record) &&

@@ -10175,6 +10175,9 @@ it.each(["before its first rollback", "during its retry delay"] as const)(
         release.resolve();
         await vi.advanceTimersByTimeAsync(400_000);
         expect(disk.get(record)).toContain("handing-off");
+        expect(f.service.find(bot)?.timers["watch/tick"]?.delivery).toBe(
+          "uncertain",
+        );
       } else {
         release.resolve();
         await vi.waitFor(() => expect(failed).toBe(true));
@@ -10195,6 +10198,65 @@ it.each(["before its first rollback", "during its retry delay"] as const)(
     }
   },
 );
+
+it("shows a failed reminder's delivery as uncertain once another copy held its agent before it settled", async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const disk = new Map<string, string>();
+  const turn = runnerGate();
+  const f = await setup({
+    identities: [echo],
+    storage: fileStore(
+      new Map(),
+      async (key, value) => {
+        if (value === null) disk.delete(key);
+        else disk.set(key, value);
+      },
+      undefined,
+      async (key) => disk.get(key) ?? null,
+    ),
+  });
+  const shown = () => f.service.find(bot)?.timers["watch/tick"]?.delivery;
+  try {
+    f.run.mockImplementation(async ({ trigger }) => {
+      if (trigger.type !== "timer") return;
+      await turn.promise;
+      throw new Error("The harness stopped");
+    });
+    await f.service.save(bot, {
+      attentionEnabled: true,
+      attention: {
+        "watch/tick": { ...tick["watch/tick"], max_occurrences: 1 },
+        "watch/a": {
+          type: "event",
+          interest_id: "a",
+          enabled: true,
+          since: 1,
+          channels: [channel],
+          kinds: [9],
+        },
+      } as never,
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+    expect(shown()).toBe("handing-off");
+    // Another copy holds the agent while the turn runs.
+    const claims = f.native.claim.mock.calls.length;
+    f.native.claim.mockResolvedValue(false);
+    f.emit({ events: [event("e1", { content: "e1", created_at: 1_061 })] });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(f.native.claim.mock.calls.length).toBeGreaterThan(claims);
+    const record = disk.get(`buzz.agent.v1:${bot}`);
+    turn.resolve();
+    await vi.advanceTimersByTimeAsync(400_000);
+    expect(disk.get(`buzz.agent.v1:${bot}`)).toBe(record);
+    expect(record).toContain("handing-off");
+    expect(f.run).toHaveBeenCalledOnce();
+    expect(shown()).toBe("uncertain");
+  } finally {
+    turn.resolve();
+    await f.ctx.fiber.dispose();
+  }
+});
 
 it("runs a repeating reminder's next occurrence once when saving a delivered handoff fails", async () => {
   vi.useFakeTimers({ now: 1_000_000 });
