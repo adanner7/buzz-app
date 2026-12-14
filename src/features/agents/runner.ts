@@ -750,6 +750,15 @@ export type RunnerHost = RunnerHandleHost & {
   /** Whether a change other than timer progress is waiting or saving. Its
    * timers wait for it, since it may rearm, restart or remove one. */
   changing(key: AgentKey): boolean;
+  /** Takes the timer's saved run state when another copy moved it on from
+   * `seen`, resolving "adopted", or resolves "gone" when that copy spent,
+   * removed, turned off or rearmed it. Rejects when it can't tell, so the
+   * occurrence backs off like any failed start instead of running. */
+  adoptSavedTimer?(
+    key: AgentKey,
+    slug: string,
+    seen: TimerState,
+  ): Promise<"adopted" | "gone" | undefined>;
   /** Its timers' run state, with progress still being saved. */
   timers(key: AgentKey): Readonly<Record<string, TimerState>>;
   durableTimerHandoff?: boolean;
@@ -854,6 +863,11 @@ export class AgentRunners {
   private readonly failedSources = new WeakSet<AttentionObject>();
   /** Handoffs whose turn this copy is still running or settling. */
   private readonly handingOff = new Set<symbol>();
+  /** Timers another copy spent, removed, turned off or rearmed since this
+   * copy read them: this copy's stale objects never run again. */
+  private readonly goneElsewhere = new WeakSet<AttentionObject>();
+  /** Reminder handoff and settle saves in flight, by agent pubkey. */
+  private readonly reminderSaves = new Map<string, Set<Promise<unknown>>>();
   /** A timer's occurrence that never started, still being put back: its
    * later ones wait, and a cancel skips it instead. */
   private readonly puttingBack = new WeakMap<
@@ -1103,6 +1117,25 @@ export class AgentRunners {
    * be stale even if this copy holds it again. */
   custodyGeneration(key: AgentKey) {
     return this.custodyLosses.get(pubkeyOf(key)) ?? 0;
+  }
+  /** A reminder's change to `key`'s record, which letting the agent go waits
+   * for. */
+  private reminderSave(
+    key: AgentKey,
+    apply: (record: AgentRecord) => AgentRecord,
+  ) {
+    const pubkey = pubkeyOf(key);
+    const saves = this.reminderSaves.get(pubkey) ?? new Set();
+    this.reminderSaves.set(pubkey, saves);
+    const save = this.host.change(key, apply);
+    saves.add(save);
+    const done = () => {
+      saves.delete(save);
+      if (!saves.size && this.reminderSaves.get(pubkey) === saves)
+        this.reminderSaves.delete(pubkey);
+    };
+    save.then(done, done);
+    return save;
   }
   /** Another copy holds the agent now, in every community, and may run its
    * turns: none resumes without asking, read in flight or waiting. */
@@ -3595,7 +3628,8 @@ export class AgentRunners {
       if (
         now < state.nextDue ||
         this.retryWaits(object, state, now) ||
-        timerSpent(timer, state, now)
+        timerSpent(timer, state, now) ||
+        this.goneElsewhere.has(object)
       )
         continue;
       if (
@@ -3782,7 +3816,12 @@ export class AgentRunners {
       if (timer.type !== "timer" || !timer.enabled) continue;
       const state =
         this.putBack(object) ?? timerState(timer, timers[object.slug], now);
-      if (now < state.nextDue || timerSpent(timer, state, now)) continue;
+      if (
+        now < state.nextDue ||
+        timerSpent(timer, state, now) ||
+        this.goneElsewhere.has(object)
+      )
+        continue;
       if (running.has(timerWakeId(object.slug, state.nextDue))) continue;
       const member = timer.channel
         ? this.host.member(agent, { tags: [["h", timer.channel]] })
@@ -4398,8 +4437,18 @@ export class AgentRunners {
         stillReady();
       if (trigger.type !== "timer" || !timerHandoff || !current()) return false;
       const { slug, timer } = trigger;
+      // Another copy may have run it since this copy read the record.
+      const moved = await this.host.adoptSavedTimer?.(
+        agent.key,
+        slug,
+        timerHandoff.due,
+      );
+      if (moved === "gone" && job.matched)
+        this.goneElsewhere.add(job.matched.object);
+      if (moved) return false;
+      if (!current()) return false;
       this.handingOff.add(timerHandoff.next[timerHandoffId]);
-      timerHandoffWrite = this.host.change(agent.key, (record) => {
+      timerHandoffWrite = this.reminderSave(agent.key, (record) => {
         const state = timerState(timer, record.timers?.[slug], seconds());
         if (!current() || !sameTimerState(state, timerHandoff.due))
           return record;
@@ -4817,7 +4866,7 @@ export class AgentRunners {
           // Once another copy has held the agent, this copy's record may be
           // stale, so it no longer writes it, even after custody returns.
           const settle = () =>
-            this.host.change(agent.key, (record) => {
+            this.reminderSave(agent.key, (record) => {
               const state = record.timers?.[slug];
               const { due, next } = timerHandoff;
               if (
@@ -5275,6 +5324,9 @@ export class AgentRunners {
       for (const other of this.runners.values())
         if (other.member.pubkey === pubkey && this.runs(other.key)) return;
       this.custodyLosses.set(pubkey, (this.custodyLosses.get(pubkey) ?? 0) + 1);
+      // A reminder save that passed its custody check lands, or fails,
+      // first, so it never writes over the record of the next holder.
+      await Promise.allSettled(this.reminderSaves.get(pubkey) ?? []);
       await this.host.custody
         ?.release(pubkey)
         .catch((error) =>

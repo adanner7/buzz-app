@@ -628,6 +628,36 @@ export const sameTimerState = (
     a.used === b.used &&
     a.delivery === b.delivery);
 
+/** How another program moved a timer on from `seen` since this one read
+ * the record, judged by the record saved now: its saved run state when the
+ * same schedule has more of it used or a later deadline, or "gone" when the
+ * saved record no longer has the timer on that schedule, as once it was
+ * spent, removed, turned off or rearmed. Undefined when nothing is saved or
+ * it did not move on. */
+export async function savedTimerMoved(
+  storage: AgentStore,
+  key: AgentKey,
+  slug: string,
+  seen: TimerState,
+): Promise<TimerState | "gone" | undefined> {
+  const record = readRecord(
+    key,
+    parsed(await storage.read(recordKey(key))) as AgentRecord | undefined,
+  );
+  if (!record) return undefined;
+  const timer = record.attention[slug]?.value;
+  if (
+    timer?.type !== "timer" ||
+    !timer.enabled ||
+    timer.armed_at !== seen.armedAt
+  )
+    return "gone";
+  const saved = record.timers?.[slug];
+  return saved && (saved.used > seen.used || saved.nextDue > seen.nextDue)
+    ? saved
+    : undefined;
+}
+
 /** `record` with a timer pass's progress, or undefined when that changes
  * nothing. A timer whose state is still what the pass saw takes the pass's
  * state. One whose state changed since, as a rearm or restart changes it,

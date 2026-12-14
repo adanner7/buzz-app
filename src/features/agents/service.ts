@@ -233,7 +233,7 @@ import type { RelayData } from "../relay/service";
 import type { RelaySession } from "../relay/session";
 import { replyInvocationIntents } from "../relay/messages";
 import { INVOCATION_INTENT_VERSION } from "../relay/contracts";
-import { parseSlug, type AttentionObject } from "./attention";
+import { parseSlug, type AttentionObject, type TimerState } from "./attention";
 import type { ClassifierAvailability } from "./attention-objects";
 import { excerpt, mentionFacts, type ClassifierContext } from "./classifier";
 import type { Decisions } from "../decisions/service";
@@ -250,6 +250,8 @@ import {
   readArchiveUnchecked,
   readRecords,
   recordKey,
+  sameTimerState,
+  savedTimerMoved,
   recordText,
   readTeams,
   readUnfinished,
@@ -1431,6 +1433,8 @@ export class AgentsService extends Service implements Agents {
         return record;
       },
       changing: (key) => this.changing.has(key),
+      adoptSavedTimer: (key, slug, seen) =>
+        this.adoptSavedTimer(key, slug, seen),
       revision: (key, slug) => this.attentionRevision(key, slug),
       durableTimerHandoff: this.storage.durableTimerHandoff === true,
       timers: (key) => this.timersOf(key),
@@ -7494,6 +7498,28 @@ export class AgentsService extends Service implements Agents {
         if (left.length) this.progressing.set(key, left);
         else this.progressing.delete(key);
       }
+    });
+  }
+  /** Whether another program moved a timer on from `seen`, as another copy
+   * of the app that held the agent does: this program then takes its saved
+   * run state, or, when that program spent, removed, turned off or rearmed
+   * it, resolves "gone". Rejects when the saved record can't be read. Only
+   * this program's copy changes: nothing is written, so that program's
+   * edits stay as saved. */
+  private adoptSavedTimer(key: AgentKey, slug: string, seen: TimerState) {
+    return this.queued(key, async () => {
+      const saved = await savedTimerMoved(this.storage, key, slug, seen);
+      const record = this.records[key];
+      const shown = record?.timers?.[slug];
+      if (!saved || !record || (shown && !sameTimerState(shown, seen)))
+        return undefined;
+      if (saved === "gone") return saved;
+      this.records = {
+        ...this.records,
+        [key]: { ...record, timers: { ...record.timers, [slug]: saved } },
+      };
+      this.update();
+      return "adopted" as const;
     });
   }
   /** Runs `step` after the agent's earlier changes have settled. */

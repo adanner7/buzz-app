@@ -4,6 +4,7 @@ import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { echo, setup } from "./service-setup";
 import { bot, channel, event } from "./service-testing";
 import { fileStore } from "./state";
+import { sharedFiles } from "./test-fakes";
 import type { AgentIdentity } from "./native";
 import type { ReadFilter, RelayEvent } from "../relay/events";
 
@@ -174,6 +175,65 @@ it("leaves another copy's record when its community disconnects before a reminde
     await f.ctx.fiber.dispose();
   }
 });
+
+it.each(["is saved", "fails"] as const)(
+  "lets the agent go only once a reminder's settle that began before its community disconnected %s",
+  async (outcome) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const turn = gate();
+    const writing = gate();
+    const written = gate();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { files, storage } = disk(async (value) => {
+      if (
+        files.get(record)?.includes("handing-off") &&
+        !value?.includes("handing-off")
+      ) {
+        writing.resolve();
+        await written.promise;
+        if (outcome === "fails") throw new Error("disk full");
+      }
+    });
+    const f = await setup({ identities: [echo], storage });
+    try {
+      f.run.mockImplementation(async ({ trigger }) => {
+        if (trigger.type === "timer") await turn.promise;
+      });
+      await f.service.save(bot, {
+        attentionEnabled: true,
+        attention: { "watch/tick": timer },
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+      turn.resolve();
+      await writing.promise;
+      f.connect(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(f.native.release).not.toHaveBeenCalled();
+      written.resolve();
+      await vi.waitFor(() =>
+        expect(f.native.release).toHaveBeenCalledWith(bot),
+      );
+      const saved = files.get(record);
+      if (outcome === "is saved") {
+        expect(saved).toContain('"used":1');
+        expect(saved).not.toContain("handing-off");
+      } else {
+        expect(saved).toContain('"delivery":"handing-off"');
+        // Another copy holds it now: this one never writes again.
+        files.set(record, "the other copy's record");
+        await vi.advanceTimersByTimeAsync(400_000);
+        expect(files.get(record)).toBe("the other copy's record");
+      }
+      expect(f.run).toHaveBeenCalledOnce();
+    } finally {
+      turn.resolve();
+      written.resolve();
+      warn.mockRestore();
+      await f.ctx.fiber.dispose();
+    }
+  },
+);
 
 it("settles a reminder when its community disconnects while another community still runs the agent", async () => {
   vi.useFakeTimers({ now: 1_000_000 });
@@ -468,5 +528,151 @@ it("never gives a reminder a harness change stopped mid-delivery to the new harn
     expect(f.service.snapshot().interrupted).toEqual([]);
   } finally {
     await f.ctx.fiber.dispose();
+  }
+});
+
+it.each(["completed", "left uncertain"] as const)(
+  "never replays a reminder another copy %s when this copy holds the agent again",
+  async (outcome) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const { disk: shared, open } = sharedFiles();
+    const turn = gate();
+    const first = await setup({ identities: [echo], storage: open() });
+    first.run.mockImplementation(async ({ trigger }) => {
+      if (trigger.type === "timer" && outcome === "left uncertain")
+        await turn.promise;
+    });
+    await first.service.save(bot, {
+      attentionEnabled: true,
+      attention: { "watch/tick": timer },
+    });
+    const second = await setup({
+      identities: [echo],
+      storage: open(),
+      extend: ({ native }) => native.claim.mockResolvedValue(false),
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.waitFor(() => expect(first.run).toHaveBeenCalledOnce());
+      if (outcome === "completed")
+        await vi.waitFor(() =>
+          expect(shared.get(record)).not.toContain("handing-off"),
+        );
+      first.native.claim.mockResolvedValue(false);
+      second.native.claim.mockResolvedValue(true);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(second.run).not.toHaveBeenCalled();
+      expect(second.service.find(bot)?.timers["watch/tick"]).toMatchObject({
+        used: 1,
+        ...(outcome === "left uncertain" ? { delivery: "uncertain" } : {}),
+      });
+      // The next occurrence is this copy's to run.
+      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.waitFor(() => expect(second.run).toHaveBeenCalledOnce());
+      expect(first.run).toHaveBeenCalledOnce();
+    } finally {
+      turn.resolve();
+      await first.ctx.fiber.dispose();
+      await second.ctx.fiber.dispose();
+    }
+  },
+);
+
+it.each(["completed and removed", "removed", "turned off", "rearmed"] as const)(
+  "never runs a reminder another copy %s once this copy holds the agent again",
+  async (change) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const { disk: shared, open } = sharedFiles();
+    const once = { ...timer, max_occurrences: 1 };
+    const first = await setup({ identities: [echo], storage: open() });
+    await first.service.save(bot, {
+      attentionEnabled: true,
+      attention: { "watch/tick": once },
+    });
+    const second = await setup({
+      identities: [echo],
+      storage: open(),
+      extend: ({ native }) => native.claim.mockResolvedValue(false),
+    });
+    try {
+      if (change === "completed and removed") {
+        await vi.advanceTimersByTimeAsync(60_000);
+        await vi.waitFor(() => expect(first.run).toHaveBeenCalledOnce());
+      } else
+        await first.service.save(bot, {
+          attention: {
+            "watch/tick":
+              change === "removed"
+                ? null
+                : change === "turned off"
+                  ? { ...once, enabled: false }
+                  : { ...once, armed_at: 1_200 },
+          } as never,
+        });
+      await vi.waitFor(() =>
+        expect(shared.get(record)).not.toContain("handing-off"),
+      );
+      const saved = shared.get(record);
+      first.native.claim.mockResolvedValue(false);
+      second.native.claim.mockResolvedValue(true);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(second.run).not.toHaveBeenCalled();
+      expect(shared.get(record)).toBe(saved);
+    } finally {
+      await first.ctx.fiber.dispose();
+      await second.ctx.fiber.dispose();
+    }
+  },
+);
+
+it("backs off instead of running a reminder while the saved record can't be read, then runs only the next occurrence", async () => {
+  vi.useFakeTimers({ now: 1_000_000 });
+  const { disk: shared, open } = sharedFiles();
+  const first = await setup({ identities: [echo], storage: open() });
+  await first.service.save(bot, {
+    attentionEnabled: true,
+    attention: { "watch/tick": timer },
+  });
+  const store = open();
+  let unreadable = true;
+  let failures = 0;
+  const second = await setup({
+    identities: [echo],
+    storage: {
+      ...store,
+      read: async (key) => {
+        if (key === record && unreadable && Date.now() >= 1_060_000) {
+          failures++;
+          throw new Error("unreadable");
+        }
+        return store.read(key);
+      },
+    },
+    extend: ({ native }) => native.claim.mockResolvedValue(false),
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(first.run).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>
+      expect(shared.get(record)).not.toContain("handing-off"),
+    );
+    first.native.claim.mockResolvedValue(false);
+    second.native.claim.mockResolvedValue(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(failures).toBeGreaterThan(1);
+    expect(second.run).not.toHaveBeenCalled();
+    unreadable = false;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(second.run).not.toHaveBeenCalled();
+    expect(second.service.find(bot)?.timers["watch/tick"]).toMatchObject({
+      used: 1,
+    });
+    // The next occurrence, due at 1120, is this copy's to run.
+    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.waitFor(() => expect(second.run).toHaveBeenCalledOnce());
+    expect(first.run).toHaveBeenCalledOnce();
+  } finally {
+    await first.ctx.fiber.dispose();
+    await second.ctx.fiber.dispose();
   }
 });
