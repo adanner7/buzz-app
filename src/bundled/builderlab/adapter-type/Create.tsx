@@ -265,9 +265,9 @@ export function createCreationFields(
   function Create({ config, onChange, disabled }: AgentCreateProps) {
     const draft = config as CreationConfig;
     const connection = useRelayConnection(relay);
-    // Only where the community's relay lets a hosted agent be shared.
-    const sharing =
-      connection.status === "ready" && connection.session.agentDelegation;
+    // Only where the community keeps groups, which a shared agent's owner
+    // grants its roles to. The relay advertises nothing narrower.
+    const sharing = connection.status === "ready" && connection.session.groups;
     return (
       <>
         {sharing && (

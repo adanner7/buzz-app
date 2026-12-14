@@ -509,10 +509,6 @@ export async function connectNativeTransport(
   const groups =
     Array.isArray(info.supported_extensions) &&
     info.supported_extensions.includes("buzz-groups");
-  // Shared agents: Beekeeper's key owns them, and groups delegate their use.
-  const agentDelegation =
-    Array.isArray(info.supported_extensions) &&
-    info.supported_extensions.includes("buzz-agent-delegation");
   const artifactSupport =
     Array.isArray(info.supported_extensions) &&
     info.supported_extensions.includes("nip-ar");
@@ -1137,7 +1133,6 @@ export async function connectNativeTransport(
       nativeAttachmentUpload(origin, file, signal, progress),
     ...(channelIdentity ? { channelIdentity: true as const } : {}),
     ...(groups ? { groups: true as const } : {}),
-    ...(agentDelegation ? { agentDelegation: true as const } : {}),
     ...(searchSort ? { searchSort: true as const } : {}),
     ...(directMessageAgents ? { directMessageAgents: true as const } : {}),
     ...(searchFrom ? { searchFrom: true as const } : {}),

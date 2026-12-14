@@ -411,10 +411,6 @@ async function relayAuthority(fetch, relay) {
     groups:
       Array.isArray(nip11.supported_extensions) &&
       nip11.supported_extensions.includes("buzz-groups"),
-    // Hosted agents can be shared: the provider owns them and groups delegate.
-    agentDelegation:
-      Array.isArray(nip11.supported_extensions) &&
-      nip11.supported_extensions.includes("buzz-agent-delegation"),
     // NIP-AR sync: REQ with `"artifact": "current"` keeps a set current.
     artifactSync: nip11.artifacts?.sync?.version === 1,
     artifactSummaries: nip11.artifacts?.summary?.version === 1,
@@ -1882,7 +1878,6 @@ export function relayBrokerPlugin({
               directMessageAgents: (await getAuthority(relay))
                 .directMessageAgents,
               groups: (await getAuthority(relay)).groups,
-              agentDelegation: (await getAuthority(relay)).agentDelegation,
               readState: true,
               sidebarPreferenceWrites: true,
               sidebarSectionRemoval: true,

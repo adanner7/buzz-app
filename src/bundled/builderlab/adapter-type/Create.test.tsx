@@ -44,13 +44,13 @@ const catalog = [
     supported_reasoning_efforts: ["none"],
   },
 ];
-/** The community in view, whose relay offers shared agents or not. */
-const community = (agentDelegation: boolean) => {
+/** The community in view, whose relay keeps groups (and so offers shared agents) or not. */
+const community = (groups: boolean) => {
   const snapshot = {
     status: "ready",
     generation: 1,
     origin: "https://community.example.org",
-    session: { agentDelegation },
+    session: { groups },
   };
   return {
     snapshot: () => snapshot,

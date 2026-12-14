@@ -290,20 +290,6 @@ it.each([
   },
 );
 it.each([
-  [undefined, undefined],
-  [["buzz-group-agents"], undefined],
-  ["buzz-agent-delegation", undefined],
-  [["buzz-agent-delegation"], true],
-])(
-  "offers shared agents only with an explicit buzz-agent-delegation advertisement: %o",
-  async (supported_extensions, expected) => {
-    discovery = { supported_extensions };
-    expect((await connectNativeTransport(community)).agentDelegation).toBe(
-      expected,
-    );
-  },
-);
-it.each([
   {},
   { supported_extensions: ["nip-cl"] },
   { supported_extensions: "nip-ar" },

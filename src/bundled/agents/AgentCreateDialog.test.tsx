@@ -1156,7 +1156,7 @@ it("offers the choice of who can use an agent only for the Builderlab harness, w
   const snapshot = {
     status: "ready",
     generation: 1,
-    session: { agentDelegation: true },
+    session: { groups: true },
   };
   const { Create } = createCreationFields(
     {} as never,

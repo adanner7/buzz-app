@@ -195,9 +195,6 @@ export interface ReadTransport {
   /** The relay advertises NIP-CL (`nip-cl` in NIP-11 `supported_extensions`):
    * it keeps channel labels and answers label lookups. */
   readonly channelIdentity?: true;
-  /** The relay advertises `buzz-agent-delegation`: a hosted agent can be
-   * shared, owned by the provider with groups delegating its use. */
-  readonly agentDelegation?: true;
   /** The relay advertises `buzz-groups`: it keeps `group` channels, lists
    * them by `#t:["group"]`, and refuses agents in them. */
   readonly groups?: true;
@@ -676,7 +673,6 @@ export async function connectBrokerTransport(
     channelKit?: boolean;
     channelIdentity?: boolean;
     groups?: boolean;
-    agentDelegation?: boolean;
     soloMemberRoleUpdates?: boolean;
     searchSort?: boolean;
     directMessageAgents?: boolean;
@@ -1070,9 +1066,6 @@ export async function connectBrokerTransport(
       ? { channelIdentity: true as const }
       : {}),
     ...(session.groups === true ? { groups: true as const } : {}),
-    ...(session.agentDelegation === true
-      ? { agentDelegation: true as const }
-      : {}),
     ...(session.sidebarWorkspaceMigration
       ? { workspaceMigration: true as const }
       : {}),
