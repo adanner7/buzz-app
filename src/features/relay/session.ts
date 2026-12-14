@@ -3726,7 +3726,11 @@ export function createRelaySession(
         channel,
         root,
         replyTo,
-      }: Readonly<{ channel: string; root?: string; replyTo?: string }>,
+      }: Readonly<{
+        channel: string;
+        root?: string | undefined;
+        replyTo?: string | undefined;
+      }>,
       admission?: true,
     ): "allowed" | "denied" | "unknown" {
       if (closed || revoking || cacheClearing || options.cachedOnly)

@@ -1126,20 +1126,26 @@ pub(crate) async fn app_agent_publish<R: tauri::Runtime>(
     .await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MessageIdentity {
+    pubkey: String,
+    relay: String,
+    owner: String,
+}
+
 /// Prepares a durable message without opening a relay connection.
 #[tauri::command]
 pub(crate) async fn app_agent_sign_message(
     state: tauri::State<'_, AppAgentHost>,
-    pubkey: String,
-    relay: String,
-    owner: String,
+    identity: MessageIdentity,
     event: AppAgentEvent,
 ) -> Result<Value, String> {
     if event.kind != 9 {
         return Err("This queue signs chat messages only".into());
     }
-    let (agent, key) = state.custodian_key(pubkey, relay).await?;
-    if agent.owner != owner {
+    let (agent, key) = state.custodian_key(identity.pubkey, identity.relay).await?;
+    if agent.owner != identity.owner {
         return Err("Agent ownership changed".into());
     }
     agent.sign(&key, event.kind, event.content, event.tags)
@@ -1149,18 +1155,21 @@ pub(crate) async fn app_agent_sign_message(
 #[tauri::command]
 pub(crate) async fn app_agent_post_message(
     state: tauri::State<'_, AppAgentHost>,
-    pubkey: String,
-    relay: String,
-    owner: String,
+    identity: MessageIdentity,
     signed: Value,
 ) -> Result<&'static str, String> {
     let event: nostr::Event =
         serde_json::from_value(signed.clone()).map_err(|_| "Invalid queued agent message")?;
-    if event.kind.as_u16() != 9 || event.pubkey.to_hex() != pubkey || event.verify().is_err() {
+    if event.kind.as_u16() != 9 || event.pubkey.to_hex() != identity.pubkey {
         return Err("Invalid queued agent message".into());
     }
-    let (agent, key, evidence) = state.custodian_signer(pubkey, relay).await?;
-    if agent.owner != owner {
+    event
+        .verify()
+        .map_err(|_| "Invalid queued agent signature")?;
+    let (agent, key, evidence) = state
+        .custodian_signer(identity.pubkey, identity.relay)
+        .await?;
+    if agent.owner != identity.owner {
         return Err("Agent ownership changed".into());
     }
     let outcome = evidence

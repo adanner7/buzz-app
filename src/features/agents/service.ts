@@ -138,10 +138,9 @@ import { type CancelTurnStatus, ControlUnanswered } from "./agent-control";
 import { AgentInbox } from "./inbox";
 import { createToolOperation, type AgentToolProvider } from "./tool-operation";
 import {
-  createAgentMessageDelivery,
+  AgentMessageOutbox,
   messageQueues,
   type AgentMessageDelivery,
-  type QueueAgentMessage,
 } from "./message-delivery";
 import {
   assignConversationFolder as assignFolder,
@@ -3031,7 +3030,11 @@ export class AgentsService extends Service implements Agents {
 
   private messageAccess(
     operation: ReturnType<AgentsService["messageOperation"]>,
-    route: Pick<QueueAgentMessage, "channel" | "root" | "replyTo" | "wake">,
+    route: {
+      channel: string;
+      root: string | undefined;
+      replyTo: string | undefined;
+    },
     admission?: true,
   ) {
     const sender = this.messageSender(operation);
@@ -3049,7 +3052,7 @@ export class AgentsService extends Service implements Agents {
     );
   }
 
-  private readonly messageOutbox = createAgentMessageDelivery({
+  private readonly messageOutbox = new AgentMessageOutbox({
     access: (operation, route, admission) =>
       this.messageAccess(operation, route, admission),
     sign: (operation, template) => {
@@ -3101,20 +3104,18 @@ export class AgentsService extends Service implements Agents {
         if (options.signal !== undefined) AbortSignal.any([options.signal]);
         const address = Object.freeze({ ...wake });
         const trigger = this.pluginWake(address, { plugin: owner.id });
-        return this.messageOutbox.wake(
-          operation,
-          id,
+        return this.messageOutbox.wake(operation, id, {
           recipient,
-          address,
-          (route) =>
+          wake: address,
+          check,
+          run: (route) =>
             this.guardedWake(recipient, trigger, {
               ...options,
               current: () =>
                 this.messageAccess(operation, route) === "allowed" &&
                 options.current() === true,
             }),
-          check,
-        );
+        });
       },
     };
   }

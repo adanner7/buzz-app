@@ -287,7 +287,7 @@ async function dispatchSessionTool(
   added: readonly AddedTool[],
 ): Promise<Reply> {
   const tool = added.find((tool) => tool.name === name);
-  if (tool) return callAddedTool(client, context, args, tool);
+  if (tool) return callAddedTool(client, context, tool, { args });
   if (isSoloWorkerTool(name)) return callSoloWorkerTool(client, name, args);
   if (isPluginTool(name)) return callPluginTool(client, context, name, args);
   if (isSettingsTool(name)) return callSettingsTool(client, name, args);

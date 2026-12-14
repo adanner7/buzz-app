@@ -362,14 +362,15 @@ export const nativeAgents = (): AgentsNative | undefined =>
         signMessage: async ({ pubkey, relay, owner }, event) =>
           eventDto(
             await invoke("app_agent_sign_message", {
-              pubkey,
-              relay,
-              owner,
+              identity: { pubkey, relay, owner },
               event,
             }),
           ),
         postMessage: ({ pubkey, relay, owner }, signed) =>
-          invoke("app_agent_post_message", { pubkey, relay, owner, signed }),
+          invoke("app_agent_post_message", {
+            identity: { pubkey, relay, owner },
+            signed,
+          }),
         decodeControl: ({ relay }, event) =>
           invoke("app_agent_control_decode", { relay, event }),
         answerControl: ({ pubkey, relay }, answer) =>

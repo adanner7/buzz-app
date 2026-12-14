@@ -60,9 +60,14 @@ export function nativeToolClient(client: BuzzClient, call: NativeCall) {
 export async function callAddedTool(
   client: BuzzClient,
   context: Context,
-  args: Record<string, unknown>,
   tool: AddedTool,
-  operation?: Readonly<{ proof: AgentToolProof; check(): void }>,
+  {
+    args,
+    operation,
+  }: Readonly<{
+    args: Record<string, unknown>;
+    operation?: Readonly<{ proof: AgentToolProof; check(): void }>;
+  }>,
 ) {
   const {
     settings: _,
@@ -204,7 +209,10 @@ export async function callToolOperation(
     });
     const proof = Object.freeze({}) as AgentToolProof;
     proofs.set(proof, { operation, args: input, authority, claimed: false });
-    return await callAddedTool(client, context, args, tool, { proof, check });
+    return await callAddedTool(client, context, tool, {
+      args,
+      operation: { proof, check },
+    });
   } finally {
     active = false;
     current.release();

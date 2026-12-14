@@ -1753,7 +1753,7 @@ export type Agents = {
    * list is replaced when it is next used. */
   addTool(tool: AddedTool): void;
   /** Host receipts and a guarded wake for messages this plugin's tools queued. */
-  readonly messageDelivery?: AgentMessageDelivery;
+  readonly messageDelivery?: AgentMessageDelivery | undefined;
   /** A provider keeps the resolver and shares only its operation descriptor. */
   createToolOperation(id: string): AgentToolProvider;
   /** The tools active plugins add now. A name is only ever one plugin's. */

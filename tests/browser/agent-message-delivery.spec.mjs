@@ -2,194 +2,197 @@ import { test, expect } from "./source-fixture.mjs";
 
 const endpoint = "/agent-post-test";
 
-async function openDelivery(page, sourceOrigin) {
+async function openDelivery(page, sourceOrigin, seedHistory = true) {
   await page.goto(`${sourceOrigin}/message-delivery-test`);
-  return page.evaluate(async (endpoint) => {
-    const { eventDto } = await import("/src/features/relay/events.ts");
-    const { createRelaySession } = await import(
-      "/src/features/relay/session.ts"
-    );
-    const { keypair, metadata, signed } = await import(
-      "/src/features/relay/testing.ts"
-    );
-    const { createAgentMessageDelivery, messageQueues } = await import(
-      "/src/features/agents/message-delivery.ts"
-    );
-    const { nativeToolClient } = await import(
-      "/src/features/agents/tool-operation.ts"
-    );
-    const { callSessionTool } = await import("/src/buzz-mcp/session-tools.ts");
-    const saved = localStorage.getItem("message-fixture-identities");
-    const identities = saved
-      ? JSON.parse(saved).map(({ pubkey, secret }) => ({
-          pubkey,
-          secret: new Uint8Array(secret),
-        }))
-      : Array.from({ length: 4 }, () => keypair());
-    localStorage.setItem(
-      "message-fixture-identities",
-      JSON.stringify(
-        identities.map(({ pubkey, secret }) => ({
-          pubkey,
-          secret: [...secret],
-        })),
-      ),
-    );
-    const [viewer, caller, relay, recipient] = identities;
-    const channel = "10000000-0000-4000-8000-000000000001";
-    const op = {
-      partition: "message-delivery-browser",
-      plugin: "release-status",
-      caller: caller.pubkey,
-    };
-    const root = signed(viewer, {
-      kind: 40002,
-      content: "Topic",
-      tags: [["h", channel]],
-    });
-    const parent = signed(viewer, {
-      kind: 9,
-      content: "Discussion",
-      tags: [
-        ["h", channel],
-        ["e", root.id, "", "reply"],
-      ],
-    });
-    const roster = (role, version) =>
-      signed(relay, {
-        kind: 39002,
-        content: "",
-        created_at: 1700000000 + version,
+  return page.evaluate(
+    async ({ endpoint, seedHistory }) => {
+      const { eventDto } = await import("/src/features/relay/events.ts");
+      const { createRelaySession } = await import(
+        "/src/features/relay/session.ts"
+      );
+      const { keypair, metadata, signed } = await import(
+        "/src/features/relay/testing.ts"
+      );
+      const { AgentMessageOutbox, messageQueues } = await import(
+        "/src/features/agents/message-delivery.ts"
+      );
+      const { nativeToolClient } = await import(
+        "/src/features/agents/tool-operation.ts"
+      );
+      const { callSessionTool } = await import(
+        "/src/buzz-mcp/session-tools.ts"
+      );
+      const saved = localStorage.getItem("message-fixture-identities");
+      const identities = saved
+        ? JSON.parse(saved).map(({ pubkey, secret }) => ({
+            pubkey,
+            secret: new Uint8Array(secret),
+          }))
+        : Array.from({ length: 4 }, () => keypair());
+      localStorage.setItem(
+        "message-fixture-identities",
+        JSON.stringify(
+          identities.map(({ pubkey, secret }) => ({
+            pubkey,
+            secret: [...secret],
+          })),
+        ),
+      );
+      const [viewer, caller, relay, recipient] = identities;
+      const channel = "10000000-0000-4000-8000-000000000001";
+      const op = {
+        partition: "message-delivery-browser",
+        plugin: "release-status",
+        caller: caller.pubkey,
+      };
+      const root = signed(viewer, {
+        kind: 40002,
+        content: "Topic",
+        tags: [["h", channel]],
+      });
+      const parent = signed(viewer, {
+        kind: 9,
+        content: "Discussion",
         tags: [
-          ["d", channel],
-          ["p", viewer.pubkey, "", "owner"],
-          ["p", caller.pubkey, "", role],
+          ["h", channel],
+          ["e", root.id, "", "reply"],
         ],
       });
-    const summary = metadata(relay, channel, "Release", 1700000000, [
-      ["public"],
-      ["t", "forum"],
-    ]);
-    let receive;
-    let queryCount = 0;
-    const app = createRelaySession({
-      viewer: viewer.pubkey,
-      relayAuthor: relay.pubkey,
-      async query(filters) {
-        queryCount++;
-        return [
-          ...new Set(
-            filters.flatMap(
-              (filter) =>
-                filter.kinds?.flatMap((kind) =>
-                  kind === 39002
-                    ? [roster("bot", 0)]
-                    : kind === 39000
-                      ? [summary]
-                      : [],
-                ) ?? [],
-            ),
-          ),
-        ];
-      },
-      media() {},
-      subscribe(callbacks) {
-        receive = callbacks.receive;
-        return { update() {}, prioritize() {}, retry() {}, dispose() {} };
-      },
-    });
-    const { session } = app;
-    session.channels.ensureList();
-    if (session.channels.list().status !== "ready") {
-      await new Promise((resolve) => {
-        const stop = session.channels.subscribeList(() => {
-          if (session.channels.list().status === "ready") {
-            stop();
-            resolve();
-          }
+      const roster = (role, version) =>
+        signed(relay, {
+          kind: 39002,
+          content: "",
+          created_at: 1700000000 + version,
+          tags: [
+            ["d", channel],
+            ["p", viewer.pubkey, "", "owner"],
+            ["p", caller.pubkey, "", role],
+          ],
         });
-      });
-    }
-    receive([root, parent]);
-    const makeDelivery = () =>
-      createAgentMessageDelivery({
-        access: (_, route, admission) =>
-          session.agentMessageAccess(caller.pubkey, route, admission),
-        sign: async (_, template) => eventDto(signed(caller, template)),
-        post: async (_, event) => {
-          const response = await fetch(endpoint, {
-            method: "POST",
-            body: JSON.stringify(event),
-          });
-          return response.json();
+      const summary = metadata(relay, channel, "Release", 1700000000, [
+        ["public"],
+        ["t", "forum"],
+      ]);
+      let receive;
+      let queryCount = 0;
+      const app = createRelaySession({
+        viewer: viewer.pubkey,
+        relayAuthor: relay.pubkey,
+        async query(filters) {
+          queryCount++;
+          return [
+            ...new Set(
+              filters.flatMap(
+                (filter) =>
+                  filter.kinds?.flatMap((kind) =>
+                    kind === 39002
+                      ? [roster("bot", 0)]
+                      : kind === 39000
+                        ? [summary]
+                        : [],
+                  ) ?? [],
+              ),
+            ),
+          ];
+        },
+        media() {},
+        subscribe(callbacks) {
+          receive = callbacks.receive;
+          return { update() {}, prioritize() {}, retry() {}, dispose() {} };
         },
       });
-    let delivery = makeDelivery();
-    const client = {
-      key: caller.pubkey,
-      pubkey: caller.pubkey,
-      owner: viewer.pubkey,
-    };
-    const lifetime = new AbortController();
-    nativeToolClient(client, { signal: lifetime.signal, check() {} });
-    const tool = {
-      name: "release_post",
-      async call(authenticated, _context, args) {
-        return authenticated.queueMessage(args);
-      },
-    };
-    messageQueues.set(tool, (_, _channel, input, check) =>
-      delivery.queue(op, input, check),
-    );
-    const route = {
-      channel,
-      root: root.id,
-      replyTo: parent.id,
-      text: "Release is ready",
-    };
-    const wake = { channel, root: parent.id, text: "Read the release post" };
-    let wakes = 0;
-    globalThis.deliveryTest = {
-      queue: (operationId, extra = {}) =>
-        callSessionTool(
-          client,
-          { channel },
-          tool.name,
-          { operationId, ...route, ...extra },
-          [tool],
-        ),
-      status: (id) => delivery.status(op, id),
-      otherStatus: (id) =>
-        delivery.status({ ...op, plugin: "build-alerts" }, id),
-      drain: () => delivery.drain(op.partition, lifetime.signal),
-      revoke: () => receive([roster("guest", 1)]),
-      queryCount: () => queryCount,
-      wake: (id, status, crash = false) =>
-        delivery.wake(
-          op,
-          id,
-          recipient.pubkey,
-          wake,
-          async () => {
-            wakes++;
-            if (crash) throw new Error("Wake result lost");
-            return { status };
+      const { session } = app;
+      session.channels.ensureList();
+      if (session.channels.list().status !== "ready") {
+        await new Promise((resolve) => {
+          const stop = session.channels.subscribeList(() => {
+            if (session.channels.list().status === "ready") {
+              stop();
+              resolve();
+            }
+          });
+        });
+      }
+      if (seedHistory) receive([root, parent]);
+      const makeDelivery = () =>
+        new AgentMessageOutbox({
+          access: (_, route, admission) =>
+            session.agentMessageAccess(caller.pubkey, route, admission),
+          sign: async (_, template) => eventDto(signed(caller, template)),
+          post: async (_, event) => {
+            const response = await fetch(endpoint, {
+              method: "POST",
+              body: JSON.stringify(event),
+            });
+            return response.json();
           },
-          () => {},
-        ),
-      wakes: () => wakes,
-      restart: () => {
-        delivery = makeDelivery();
-      },
-    };
-    return {
-      caller: caller.pubkey,
-      recipient: recipient.pubkey,
-      channel,
-      root: root.id,
-      parent: parent.id,
-    };
-  }, endpoint);
+        });
+      let delivery = makeDelivery();
+      const client = {
+        key: caller.pubkey,
+        pubkey: caller.pubkey,
+        owner: viewer.pubkey,
+      };
+      const lifetime = new AbortController();
+      nativeToolClient(client, { signal: lifetime.signal, check() {} });
+      const tool = {
+        name: "release_post",
+        async call(authenticated, _context, args) {
+          return authenticated.queueMessage(args);
+        },
+      };
+      messageQueues.set(tool, (_, _channel, input, check) =>
+        delivery.queue(op, input, check),
+      );
+      const route = {
+        channel,
+        root: root.id,
+        replyTo: parent.id,
+        text: "Release is ready",
+      };
+      const wake = { channel, root: parent.id, text: "Read the release post" };
+      let wakes = 0;
+      globalThis.deliveryTest = {
+        queue: (operationId, extra = {}) =>
+          callSessionTool(
+            client,
+            { channel },
+            tool.name,
+            { operationId, ...route, ...extra },
+            [tool],
+          ),
+        status: (id) => delivery.status(op, id),
+        otherStatus: (id) =>
+          delivery.status({ ...op, plugin: "build-alerts" }, id),
+        drain: () => delivery.drain(op.partition, lifetime.signal),
+        revoke: () => receive([roster("guest", 1)]),
+        queryCount: () => queryCount,
+        wake: (id, status, crash = false) =>
+          delivery.wake(op, id, {
+            recipient: recipient.pubkey,
+            wake,
+            async run() {
+              wakes++;
+              if (crash) throw new Error("Wake result lost");
+              return { status };
+            },
+            check() {},
+          }),
+        wakes: () => wakes,
+        restart: () => {
+          delivery = makeDelivery();
+        },
+      };
+      return {
+        caller: caller.pubkey,
+        recipient: recipient.pubkey,
+        channel,
+        root: root.id,
+        parent: parent.id,
+      };
+    },
+    { endpoint, seedHistory },
+  );
 }
 
 test.beforeEach(async ({ context, sourceOrigin }) => {
@@ -252,7 +255,7 @@ test("commits while the relay is held and replays the same caller-signed post af
     releaseHeld();
     accept = true;
     const restored = await context.newPage();
-    await openDelivery(restored, sourceOrigin);
+    await openDelivery(restored, sourceOrigin, false);
     await expect(
       restored.evaluate(() => globalThis.deliveryTest.status("post")),
     ).resolves.toEqual({
