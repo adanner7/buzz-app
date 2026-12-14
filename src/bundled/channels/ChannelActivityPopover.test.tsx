@@ -11,7 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelActivityPopover } from "./ChannelActivityPopover";
-import { setWorkingPreviewPreference } from "../../features/agents/working-preview-preference";
+import { stepConversation } from "./conversation-rows";
 import { Button } from "../../shared/design-system/ui/Button";
 import { ChannelSidebarRows } from "../../features/channel-navigation/ChannelSidebarRows";
 import type { RelaySession } from "../../features/relay/session";
@@ -25,10 +25,7 @@ import type { InboxFeedSnapshot } from "../../features/relay/inbox-feed";
 import type { ChannelQueries } from "../../features/relay/contracts";
 import type { RelayEvent } from "../../features/relay/events";
 
-afterEach(() => {
-  cleanup();
-  localStorage.clear();
-});
+afterEach(cleanup);
 
 const settled: InboxFeedSnapshot = { status: "ready", incomplete: [] };
 // No message's edits or deletions are still being checked.
@@ -442,134 +439,6 @@ test("unread mentions open activity alone, list above threads, open by message a
   expect(ensure).toHaveBeenLastCalledWith(["sam", "alex"], "background");
 });
 
-test("threads only agents replied to fold into one row that expands in place, and hidden working agents stay out", async () => {
-  setWorkingPreviewPreference(false);
-  const user = userEvent.setup();
-  const agent = "a".repeat(64);
-  const thread = (
-    rootId: string,
-    authorId: string,
-    preview: string,
-    createdAt: number,
-    marks: Partial<ThreadActivityItem> = {},
-  ): ThreadActivityItem => ({
-    channelId: "studio",
-    rootId,
-    latestMessageId: `${rootId}-reply`,
-    authorId,
-    createdAt,
-    preview,
-    unreadCount: 1,
-    ...marks,
-  });
-  const helper = "b".repeat(64);
-  const report = thread("report", agent, "The telemetry work is complete", 5, {
-    agentsOnly: true,
-    replyAuthorIds: [agent, helper],
-  });
-  const snapshot: ThreadActivitySnapshot = {
-    channelId: "studio",
-    items: [
-      report,
-      thread("person", "alex", "Please review the designs", 4),
-      thread("asked", agent, "@you which branch?", 3, {
-        agentsOnly: true,
-        mention: {
-          channelId: "studio",
-          messageId: "asked-reply",
-          authorId: agent,
-          createdAt: 3,
-          preview: "@you which branch?",
-        },
-      }),
-      thread("checks", agent, "CI is green again", 2, { agentsOnly: true }),
-    ],
-    coverage: "observed",
-    freshness: "observed",
-  };
-  const openThread = vi.fn();
-  const ensure = vi.fn(async () => {});
-  const profiles = new Map([
-    [agent, { name: "Zoord", isAgent: true }],
-    ["alex", { name: "Alex" }],
-  ]);
-  const session = {
-    agentChoices: { snapshot: () => ({ identities: [] }) },
-    unread: {
-      activity: () => snapshot,
-      inbox: () => ({
-        status: "ready" as const,
-        items: [],
-        freshness: "unknown" as const,
-      }),
-      subscribeInbox: () => () => {},
-      subscribeActivity: () => () => {},
-    },
-    agentActivity: {
-      snapshot: () => ({ records: [], turns: [], typing: [] }),
-      subscribe: () => () => {},
-    },
-    profiles: {
-      snapshot: () => profiles,
-      subscribe: () => () => {},
-      ensure,
-    },
-    inboxFeed: settledFeed,
-    media: (url: string) => url,
-  } as unknown as RelaySession;
-  render(
-    <ChannelActivityPopover
-      session={session}
-      channelId="studio"
-      channelName="Studio"
-      trigger={<Button>Activity</Button>}
-      agents={[agent]}
-      onOpenThread={openThread}
-      onOpenMention={vi.fn()}
-    />,
-  );
-  await user.hover(screen.getByRole("button", { name: "Activity" }));
-  const popup = await screen.findByRole("dialog", {
-    name: "Activity in Studio",
-  });
-  // Opening loads every reply author a fold depends on, not only the newest.
-  expect(ensure).toHaveBeenCalledExactlyOnceWith(
-    expect.arrayContaining([agent, "alex", helper]),
-    "background",
-  );
-  expect(
-    within(popup)
-      .getAllByRole("region")
-      .map((section) => section.getAttribute("aria-label")),
-  ).toEqual(["Unread threads"]);
-  const rows = () =>
-    within(popup)
-      .getAllByRole("button", { name: /^Open unread thread|agent updates$/ })
-      .map((row) => row.getAttribute("aria-label") ?? row.textContent);
-  // A person's reply and an agent's mention stay listed; the rest fold last.
-  expect(rows()).toEqual([
-    "Open unread thread from Alex: Please review the designs",
-    "Open unread thread from Zoord: @you which branch?",
-    "2 threads with agent updates",
-  ]);
-  const fold = screen.getByRole("button", {
-    name: "2 threads with agent updates",
-  });
-  expect(fold).toHaveAttribute("aria-expanded", "false");
-  await user.click(fold);
-  expect(fold).toHaveAttribute("aria-expanded", "true");
-  expect(rows().slice(3)).toEqual([
-    "Open unread thread from Zoord: The telemetry work is complete",
-    "Open unread thread from Zoord: CI is green again",
-  ]);
-  await user.click(
-    screen.getByRole("button", {
-      name: "Open unread thread from Zoord: The telemetry work is complete",
-    }),
-  );
-  expect(openThread).toHaveBeenCalledExactlyOnceWith(report);
-});
-
 test("a mention whose edits or deletions are unchecked shows the Inbox placeholder until they settle", async () => {
   const user = userEvent.setup();
   const body = "@you can you sign off?";
@@ -778,12 +647,7 @@ test("working agents open their thread when linked, otherwise the conversation",
       onOpenMention={vi.fn()}
     />,
   );
-  // Working agents alone open no card while the viewer hides them there.
-  setWorkingPreviewPreference(false);
   screen.getByRole("button", { name: "Activity" }).focus();
-  await user.keyboard("{Enter}");
-  expect(screen.queryByRole("dialog")).toBeNull();
-  act(() => setWorkingPreviewPreference(true));
   await user.keyboard("{Enter}");
   expect(
     screen.getByRole("region", { name: "Agents working now" }),
@@ -967,6 +831,96 @@ test("a press while there is no activity does not block the hover preview once a
     for (const listener of listeners) listener();
   });
   await user.hover(trigger);
+  expect(
+    await screen.findByRole("dialog", { name: "Activity in Studio" }),
+  ).toBeVisible();
+});
+
+test("keyboard conversation stepping activates the row without opening its Activity popup", async () => {
+  const user = userEvent.setup();
+  const selectStudio = vi.fn();
+  const snapshot: ThreadActivitySnapshot = {
+    channelId: "studio",
+    items: [
+      {
+        channelId: "studio",
+        rootId: "thread",
+        latestMessageId: "message",
+        authorId: "alex",
+        createdAt: 1,
+        preview: "Please review the designs",
+        unreadCount: 1,
+      },
+    ],
+    coverage: "observed",
+    freshness: "observed",
+  };
+  const session = {
+    unread: {
+      activity: () => snapshot,
+      inbox: () => ({
+        status: "ready" as const,
+        items: [],
+        freshness: "unknown" as const,
+      }),
+      subscribeInbox: () => () => {},
+      subscribeActivity: () => () => {},
+    },
+    profiles: {
+      snapshot: () => new Map(),
+      subscribe: () => () => {},
+      ensure: async () => {},
+    },
+    agentChoices: { snapshot: () => ({ identities: [] }) },
+    inboxFeed: settledFeed,
+  } as unknown as RelaySession;
+  render(
+    <nav aria-label="Subscribed channels">
+      <button
+        type="button"
+        data-solo-destination-id="item-1"
+        aria-current="page"
+      >
+        Fix the release checklist
+      </button>
+      <ChannelActivityPopover
+        session={session}
+        channelId="studio"
+        channelName="Studio"
+        trigger={
+          <Button data-channel-id="studio" onClick={selectStudio}>
+            Studio
+          </Button>
+        }
+        onOpenThread={vi.fn()}
+        onOpenMention={vi.fn()}
+      />
+    </nav>,
+  );
+  const pluginRow = screen.getByRole("button", {
+    name: "Fix the release checklist",
+  });
+  const studioRow = screen.getByRole("button", { name: "Studio" });
+  pluginRow.focus();
+  act(() => {
+    stepConversation("next", false);
+  });
+  expect(selectStudio).toHaveBeenCalledTimes(1);
+  expect(
+    screen.queryByRole("dialog", { name: "Activity in Studio" }),
+  ).toBeNull();
+
+  // Stepping onto an already-focused row still skips the popup, while Enter opens it.
+  studioRow.focus();
+  act(() => {
+    stepConversation("next", false);
+  });
+  expect(selectStudio).toHaveBeenCalledTimes(2);
+  expect(
+    screen.queryByRole("dialog", { name: "Activity in Studio" }),
+  ).toBeNull();
+
+  await user.keyboard("{Enter}");
   expect(
     await screen.findByRole("dialog", { name: "Activity in Studio" }),
   ).toBeVisible();

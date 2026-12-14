@@ -59,10 +59,6 @@ import {
   setMessageSortPreference,
   useMessageSortPreference,
 } from "../features/search/message-sort-preference";
-import {
-  setWorkingPreviewPreference,
-  useWorkingPreviewPreference,
-} from "../features/agents/working-preview-preference";
 import { macWebKit } from "../features/messages/mac-webkit";
 import { smoothWheelPreference } from "../features/messages/smooth-wheel-preference";
 import { SwitchPreferenceRow } from "../shared/design-system/ui/SwitchPreferenceRow";
@@ -133,7 +129,6 @@ export function AppearanceSettings({
   const markdownAsTyped = useMarkdownAsTypedPreference();
   const emoticons = useEmoticonPreference();
   const unreadFirst = useUnreadFirstPreference();
-  const workingPreview = useWorkingPreviewPreference();
   const messageSort = useMessageSortPreference();
   const clock = useClockPreference();
   const names = useNamePreference();
@@ -366,12 +361,6 @@ export function AppearanceSettings({
             onCheckedChange={(localTimeDetails) =>
               setClockPreference({ localTimeDetails })
             }
-          />
-          <SwitchPreferenceRow
-            label="Show working agents in channel previews"
-            description="Hovering a channel in the sidebar also lists the agents working in it. When off, the channel’s badge still shows when agents are working."
-            checked={workingPreview.enabled}
-            onCheckedChange={setWorkingPreviewPreference}
           />
           {smoothWheelAvailable && (
             <SwitchPreferenceRow
@@ -765,22 +754,6 @@ export function AppearanceSettings({
               onClick={() => setEmoticonPreference(emoticons.enabled)}
             >
               Retry saving emoticon preference
-            </Button>
-          </ToastNotice>
-        )}
-        {active && workingPreview.unsaved && (
-          <ToastNotice
-            title="Channel preview preference wasn’t saved"
-            description="This choice is active, but could not be saved on this device. Try again."
-          >
-            <Button
-              type="button"
-              size="sm"
-              onClick={() =>
-                setWorkingPreviewPreference(workingPreview.enabled)
-              }
-            >
-              Retry saving channel preview preference
             </Button>
           </ToastNotice>
         )}
