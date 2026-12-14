@@ -234,11 +234,17 @@ const notesAttachment = {
 };
 
 it.each([
-  ["rejects", () => Promise.reject(new Error("unreadable"))],
-  ["resolves to something other than text", () => Promise.resolve(undefined)],
+  ["rejects", () => Promise.reject(new Error("unreadable")), []],
+  [
+    "resolves to something other than text",
+    () => Promise.resolve(undefined),
+    [],
+  ],
+  ["can't be written", () => Promise.resolve("# Notes"), [["# Notes"]]],
 ])(
   "says in a toast when a renderer's copy %s, keeping the button's name",
-  async (_case, copy) => {
+  async (_case, copy, written) => {
+    if (written.length) writeText.mockRejectedValue(new Error("denied"));
     render(
       <FileAttachment
         attachment={notesAttachment}
@@ -255,7 +261,7 @@ it.each([
     );
     await userEvent.click(screen.getByRole("button", { name: "Copy text" }));
     expect(await screen.findByText("Couldn’t copy. Try again.")).toBeVisible();
-    expect(writeText).not.toHaveBeenCalled();
+    expect(writeText.mock.calls).toEqual(written);
     expect(screen.getByRole("button", { name: "Copy text" })).toBeEnabled();
   },
 );

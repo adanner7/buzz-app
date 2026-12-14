@@ -26,8 +26,12 @@ if (typeof window !== "undefined") {
  * `navigator.clipboard` write without transient user activation, and every
  * host script evaluation (how Tauri delivers events and channel messages)
  * clears that activation, so a click racing host traffic would fail to copy. */
-export function writeClipboardText(text: string): Promise<void> {
-  noteClipboardWrite();
+export function writeClipboardText(
+  text: string,
+  request?: number,
+): Promise<void> {
+  // A copy that took its place in line before it had the text keeps that place.
+  if (request === undefined) noteClipboardWrite();
   return isTauri() && /Mac/.test(navigator.platform)
     ? invoke("clipboard_write_text", { text })
     : navigator.clipboard.writeText(text);

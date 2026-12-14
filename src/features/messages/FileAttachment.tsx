@@ -329,10 +329,12 @@ function ExtraAction({ action }: { action: FileCardAction }) {
         const request = noteClipboardWrite();
         const current = () =>
           mounted.current && isLatestClipboardWrite(request);
-        void copy(() => writeActionText(text, current)).then((result) => {
-          if (result === "failed" && current())
-            notify("Couldn’t copy. Try again.", "error");
-        });
+        void copy(() => writeActionText(text, request, current)).then(
+          (result) => {
+            if (result === "failed" && current())
+              notify("Couldn’t copy. Try again.", "error");
+          },
+        );
       }
     : undefined;
   return (
@@ -356,16 +358,17 @@ function ExtraAction({ action }: { action: FileCardAction }) {
 
 function writeActionText(
   text: () => string | Promise<string>,
+  request: number,
   current: () => boolean,
 ) {
   // Written at once when it can be, while the click still counts as the user's.
   const value = text();
-  if (typeof value === "string") return writeClipboardText(value);
+  if (typeof value === "string") return writeClipboardText(value, request);
   return value.then((resolved) => {
     if (!current()) throw new Error("copy() was superseded");
     if (typeof resolved !== "string")
       throw new TypeError("copy() must resolve to a string");
-    return writeClipboardText(resolved);
+    return writeClipboardText(resolved, request);
   });
 }
 
