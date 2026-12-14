@@ -1734,8 +1734,8 @@ export class AgentsService extends Service implements Agents {
           agents: templateAgents(template, this.allTeams(), here),
         }));
       },
-      workspaces: (agent) =>
-        createAgentWorkspaces(agent, {
+      workspaces: (agent, channel) =>
+        createAgentWorkspaces(agent, channel, {
           native,
           bindingOf: (target) => this.bindingOf(target),
           liveMember: (key) => this.liveMember(key),
