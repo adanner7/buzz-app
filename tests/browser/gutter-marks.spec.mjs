@@ -734,3 +734,61 @@ test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover p
     await server.close();
   }
 });
+
+test("a paused arrival callout tracks its gutter mark when earlier content grows in a short history", async ({
+  page,
+}) => {
+  const server = await createServer({
+    configFile: false,
+    envFile: false,
+    logLevel: "error",
+    server: { host: "127.0.0.1", port: 0, strictPort: false },
+  });
+  await server.listen();
+  try {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.setViewportSize({ width: 900, height: 700 });
+    await page.goto(
+      `http://127.0.0.1:${server.httpServer.address().port}/tests/fixtures/activity-groups.html?thread-title&gutter&task-mark&live-arrivals`,
+    );
+    await page.getByRole("button", { name: "Bubbles", exact: true }).click();
+    await page.getByRole("button", { name: "Channel actions" }).click();
+    await page.getByRole("menuitemradio", { name: "Gutter marks" }).click();
+    await page.keyboard.press("Escape");
+    const history = page.getByRole("region", {
+      name: "Channel message history",
+    });
+    await virtuaIdle(page, history);
+
+    await page.getByRole("button", { name: "Arrive short" }).click();
+    const activeCallout = page.locator('[data-gutter-arrival="active"]');
+    await expect(activeCallout).toBeVisible();
+    await activeCallout.hover();
+
+    const earlierMark = history.locator("[data-gutter-side]").first();
+    const activeMark = history.locator("[data-gutter-side]").last();
+    const markBefore = await activeMark.boundingBox();
+    const cardBefore = await activeCallout.boundingBox();
+    expect(markBefore).not.toBeNull();
+    expect(cardBefore).not.toBeNull();
+
+    // Expanding the earlier gutter run grows content above without scrolling.
+    await earlierMark.evaluate((button) => button.click());
+    await virtuaIdle(page, history);
+
+    await expect
+      .poll(async () => {
+        const markAfter = await activeMark.boundingBox();
+        const cardAfter = await activeCallout.boundingBox();
+        if (!markAfter || !cardAfter) return false;
+        return (
+          markAfter.y > markBefore.y + 20 &&
+          cardAfter.y > cardBefore.y + 20 &&
+          Math.abs(cardAfter.y - markAfter.y) <= 12
+        );
+      })
+      .toBe(true);
+  } finally {
+    await server.close();
+  }
+});

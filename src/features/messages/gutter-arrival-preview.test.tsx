@@ -741,7 +741,7 @@ it("coalesces bursts to newest 2 items + earlier footer, supersedes older seams,
   expect(rmCallout.querySelector("[data-gutter-arrival-rim]")).toBeNull();
 });
 
-it("baselines after refresh and presentation enablement, dismisses when pane is concealed, and tracks anchor displacement while paused", async () => {
+it("baselines after refresh and presentation enablement and dismisses when pane is concealed", async () => {
   // 1. Retained channel refresh: ready A -> refreshing A -> settled A+B -> live C.
   const h = createHarness();
   const refreshed = makeMessage("refreshed-b", {
@@ -810,40 +810,7 @@ it("baselines after refresh and presentation enablement, dismisses when pane is 
     within(callout).getByText("Live title after returning to tab"),
   ).toBeVisible();
 
-  // 3. Anchor displacement while paused (Virtua updating list styles without scrolling)
-  //    repositions the fixed callout to track the moved mark.
-  fireEvent.pointerEnter(callout);
-  const mark = requireElement<HTMLButtonElement>("[data-gutter-side]");
-  let markTop = 120;
-  vi.spyOn(mark, "getBoundingClientRect").mockImplementation(() => ({
-    x: 20,
-    y: markTop,
-    top: markTop,
-    left: 20,
-    right: 44,
-    bottom: markTop + 24,
-    width: 24,
-    height: 24,
-    toJSON: () => ({}),
-  }));
-  const list = requireElement<HTMLElement>("ol");
-  const positioner = requireElement<HTMLElement>(
-    "[data-gutter-arrival-positioner]",
-  );
-  list.style.height = "600px";
-  await act(async () => {
-    vi.advanceTimersByTime(32);
-  });
-  expect(positioner.style.top).toBe("120px");
-
-  markTop = 210;
-  list.style.height = "690px";
-  await act(async () => {
-    vi.advanceTimersByTime(32);
-  });
-  expect(positioner.style.top).toBe("210px");
-
-  // 4. Disabled presentation skips tracking and establishes a clean baseline when enabled.
+  // 3. Disabled presentation skips tracking and establishes a clean baseline when enabled.
   cleanup();
   localStorage.clear();
   const compactHarness = createHarness({ gutterMode: false });
