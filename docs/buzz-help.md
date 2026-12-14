@@ -298,6 +298,13 @@ if that desktop app is up and running.
   Click the mark to show its title rows inline. Click the mark again or press
   Escape to close the rows.
   Command- or Control-click a single mark to open it directly.
+  With **Gutter marks**, newly arriving messages briefly pop out beside their
+  mark (in full when short, or as a two-line preview when longer or with
+  attachments) before tucking back into the mark. Hover or focus the card or
+  mark to pause dismissal silently, click an item to open it, click the mark to
+  show its rows inline, or press Escape to dismiss it. Arrivals settle straight
+  into their mark when you are scrolled up, the window is unfocused, or history
+  is loading.
   Messages with screenshots or files can also be shown as compact rows; open
   the thread to view the message and its attachments.
   Ask an agent, in a request or a standing instruction, to post a message as

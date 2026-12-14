@@ -381,8 +381,12 @@ it("suppresses initial load and older pagination, reveals live full and bounded 
 });
 
 it("silently pauses on hover or mid-exit with zero extra UI, resumes with floor, and handles clicks and Escape", () => {
+  let focusedDuringOpen: Element | null = null;
   const h = createHarness({
-    onOpenMark: (msg) => msg.content.startsWith("Task:"),
+    onOpenMark: (msg) => {
+      focusedDuringOpen = document.activeElement;
+      return msg.content.startsWith("Task:");
+    },
   });
   const liveTask = makeMessage("live-task", {
     createdAt: 1792152020,
@@ -432,12 +436,17 @@ it("silently pauses on hover or mid-exit with zero extra UI, resumes with floor,
     document.querySelector('[data-gutter-arrival="active"]'),
   ).not.toBeNull();
 
-  // Clicking the arrival item calls matching plugin GutterMark.open() first and dismisses.
+  // Clicking the arrival item focuses the persistent gutter mark before opening
+  // the destination, calls matching plugin GutterMark.open() first, and dismisses.
+  const persistentMark =
+    requireElement<HTMLButtonElement>("[data-gutter-side]");
   fireEvent.click(
     screen.getByRole("button", {
       name: /^Task: Task: Verify arrival click destination by /,
     }),
   );
+  expect(focusedDuringOpen).toBe(persistentMark);
+  expect(document.activeElement).toBe(persistentMark);
   expect(h.onOpenMark).toHaveBeenCalledWith(liveTask);
   expect(h.onOpenThread).not.toHaveBeenCalled();
   expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();

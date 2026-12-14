@@ -391,6 +391,8 @@ export function GutterArrivalCallout({
               aria-label={`${mark?.open ? mark.title : "Open thread"}: ${info.title} by ${authorName}`}
               onClick={() => {
                 if (!interactive) return;
+                // Thread navigation remembers the opener for return focus.
+                anchorRef.current?.focus({ preventScroll: true });
                 onDismiss();
                 onOpenRow(row);
               }}
