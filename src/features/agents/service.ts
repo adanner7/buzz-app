@@ -8136,6 +8136,10 @@ export class AgentsService extends Service implements Agents {
     previous?.close();
     // Its row may be unchanged, but its relay is new.
     if (!this.update()) this.notify();
+    // A watch held on the replaced session's roster may already be confirmed
+    // here, and no roster change would come to release it.
+    if (previous)
+      runnersOf(this).releaseHeld((heard) => heard.key === agent.key);
     // Its listener starts connected, so no reconnect refreshes what a replaced
     // session may have missed.
     void this.coreMemory.refresh(agent.key);
