@@ -332,6 +332,10 @@ export function GutterMarkRun({
   const opener = useRef<HTMLButtonElement>(null);
   const leftMarkRef = useRef<HTMLButtonElement>(null);
   const rightMarkRef = useRef<HTMLButtonElement>(null);
+  const hoveredMarks = useRef<{ left: boolean; right: boolean }>({
+    left: false,
+    right: false,
+  });
   const focusAfterCollapse = useRef(false);
   const name = (row: ChannelMessage) =>
     resolveName(
@@ -644,6 +648,41 @@ export function GutterMarkRun({
     setPreview(undefined);
     onToggle();
   };
+  const activeArrivalSide = !expanded ? arrival?.active?.side : undefined;
+  const activeArrivalVersion = !expanded ? arrival?.active?.version : undefined;
+  const onArrivalPauseChange = arrival?.onPauseChange;
+  // Seed mark hover/focus pause state when a new arrival opens on a mark that
+  // is already hovered or focused before the arrival landed.
+  useLayoutEffect(() => {
+    if (
+      !activeArrivalSide ||
+      activeArrivalVersion === undefined ||
+      !onArrivalPauseChange
+    )
+      return;
+    const mark =
+      activeArrivalSide === "left" ? leftMarkRef.current : rightMarkRef.current;
+    const markFocused =
+      !!mark &&
+      (document.activeElement === mark ||
+        mark.contains(document.activeElement));
+    const markHovered =
+      hoveredMarks.current[activeArrivalSide] ||
+      (() => {
+        try {
+          return !!mark?.matches(":hover");
+        } catch {
+          return false;
+        }
+      })();
+    if (markFocused) onArrivalPauseChange("mark-focus", true);
+    if (markHovered) onArrivalPauseChange("mark-hover", true);
+    return () => {
+      onArrivalPauseChange("mark-focus", false);
+      onArrivalPauseChange("mark-hover", false);
+    };
+  }, [activeArrivalSide, activeArrivalVersion, onArrivalPauseChange]);
+
   const first = rows[0];
   if (!first) return null;
   const updatesLabel = `${rows.length} ${rows.length === 1 ? "update" : "updates"}`;
@@ -741,10 +780,12 @@ export function GutterMarkRun({
                       : `${items.length} updates`
                   }
                   onPointerEnter={() => {
+                    hoveredMarks.current[side] = true;
                     if (activeArrival)
                       arrival?.onPauseChange("mark-hover", true);
                   }}
                   onPointerLeave={() => {
+                    hoveredMarks.current[side] = false;
                     if (activeArrival)
                       arrival?.onPauseChange("mark-hover", false);
                   }}

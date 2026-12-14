@@ -530,13 +530,51 @@ it("silently pauses on hover or mid-exit with zero extra UI, resumes with floor,
   expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
   expect(document.activeElement).toBe(markBeforeEsc);
 
+  // Focusing an already-settled gutter mark before a new live arrival lands
+  // pauses the new arrival callout immediately until focus leaves the mark.
+  const settledMark = requireElement<HTMLButtonElement>("[data-gutter-side]");
+  settledMark.focus();
+  const liveWhileMarkFocused = makeMessage("live-mark-prefocused", {
+    createdAt: 1792152045,
+    content: "Arrived while mark already focused",
+    threadTitle: true,
+  });
+  h.update([
+    ...h.initialRows,
+    liveTask,
+    liveThread,
+    liveEsc,
+    liveWhileMarkFocused,
+  ]);
+  expect(
+    document.querySelector('[data-gutter-arrival="active"]'),
+  ).not.toBeNull();
+  act(() => {
+    vi.advanceTimersByTime(5000);
+  });
+  expect(
+    document.querySelector('[data-gutter-arrival="active"]'),
+  ).not.toBeNull();
+  fireEvent.blur(settledMark);
+  act(() => {
+    vi.advanceTimersByTime(4000);
+  });
+  expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
+
   // Clicking the gutter mark pill dismisses the callout and expands the inline tray.
   const liveTray = makeMessage("live-tray", {
     createdAt: 1792152050,
     content: "Expand inline tray on mark click",
     threadTitle: true,
   });
-  h.update([...h.initialRows, liveTask, liveThread, liveEsc, liveTray]);
+  h.update([
+    ...h.initialRows,
+    liveTask,
+    liveThread,
+    liveEsc,
+    liveWhileMarkFocused,
+    liveTray,
+  ]);
   expect(
     document.querySelector('[data-gutter-arrival="active"]'),
   ).not.toBeNull();
