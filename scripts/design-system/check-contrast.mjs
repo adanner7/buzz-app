@@ -163,6 +163,14 @@ const PAIRS = [
   ["--text-metadata", "--surface-preview-paper"],
   ["--text-control-selected", "--surface-control-selected"],
   ...[
+    "--surface-panel",
+    "--affordance-subtle-hover",
+    "--affordance-subtle-pressed",
+  ].flatMap((fill) => [
+    ["--text-navigation", fill],
+    ["--text-control-selected", fill],
+  ]),
+  ...[
     "affordance-call-join",
     "affordance-call-join-hover",
     "affordance-call-decline",
@@ -561,6 +569,8 @@ const ACCENT_PAIRS = [
   ["--text-on-selection", "--surface-text-selection"],
   ["--text-on-selection-own", "--surface-text-selection-own"],
   ["--text-sidebar-selected", "--surface-sidebar-selected"],
+  ["--text-standard", "--surface-sidebar-row-active"],
+  ["--text-standard", "--affordance-sidebar-row-active-hover"],
   ["--text-sidebar-hover", "--affordance-sidebar-hover"],
   ["--text-message-link", "--surface-message"],
   ["--text-unread-divider", "--surface-panel"],
@@ -695,6 +705,10 @@ const on = (foregrounds, grounds) =>
   grounds.flatMap((ground) => foregrounds.map((fg) => [fg, ground]));
 const GROUNDED = [
   ["--text-sidebar-selected", "--surface-sidebar-selected"],
+  ...on(
+    ["--text-standard", "--text-navigation-unread"],
+    ["--surface-sidebar-row-active", "--affordance-sidebar-row-active-hover"],
+  ),
   ["--text-sidebar-hover", "--affordance-sidebar-hover"],
   ["--text-navigation-selected", "--surface-navigation-selected"],
   ["--text-navigation-selected", "--bg-chrome-selected"],
