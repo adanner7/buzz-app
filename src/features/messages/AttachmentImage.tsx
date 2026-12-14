@@ -89,6 +89,7 @@ export function AttachmentImage({
   // A timeline copy that fails to load falls back to the original.
   const [failedPreview, setFailedPreview] = useState<string>();
   const pixels = preview && preview !== failedPreview ? preview : source;
+  const previewFailed = useCallback(() => setFailedPreview(preview), [preview]);
   const decodedDimensions =
     decoded.source === source && decoded.session === session
       ? decoded.dimensions
@@ -183,11 +184,7 @@ export function AttachmentImage({
                 key={JSON.stringify([pixels, attachment.blurhash])}
                 session={session}
                 source={pixels ?? source}
-                onFailed={
-                  pixels === source
-                    ? undefined
-                    : () => setFailedPreview(preview)
-                }
+                onFailed={pixels === source ? undefined : previewFailed}
                 thumbnail={thumbnail}
                 blurhash={attachment.blurhash}
                 onDecoded={onDecoded}
@@ -299,7 +296,9 @@ function ImagePixels({
             height: original.naturalHeight,
           });
       } catch {
-        // Keep the blur preview on original failure, including decode rejection.
+        // Keep the blur preview on original failure, including decode
+        // rejection; a timeline copy falls back to the original.
+        if (active) onFailed?.();
       } finally {
         decoding = false;
       }
@@ -339,7 +338,7 @@ function ImagePixels({
         retainDecodedImage(session, source, original, capture);
       }
     };
-  }, [retained, session, source, hash, onDecoded]);
+  }, [retained, session, source, hash, onDecoded, onFailed]);
   if (retained) return <span ref={host} />;
   return (
     <>

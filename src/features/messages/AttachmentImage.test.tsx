@@ -290,16 +290,25 @@ it("draws the timeline copy while its link keeps the full image", () => {
   expect(view.container.querySelector("a")).toHaveAttribute("href", source);
 });
 
-it("draws the full image when the timeline copy fails to load", () => {
-  const view = render(
-    <AttachmentImage
-      session={session()}
-      attachment={{ url: source, kind: "image" }}
-      source={source}
-      preview="https://image.test/one.medium.webp"
-    />,
-  );
-  const image = () => view.container.querySelector("img");
-  fireEvent.error(image() as HTMLImageElement);
-  expect(image()).toHaveAttribute("src", source);
-});
+it.each([
+  [
+    "load",
+    async (view: ReturnType<typeof render>) =>
+      fireEvent.error(view.container.querySelector("img") as HTMLImageElement),
+  ],
+  ["decode", (view: ReturnType<typeof render>) => decode(view).fail()],
+])(
+  "draws the full image when the timeline copy fails to %s",
+  async (_, fail) => {
+    const view = render(
+      <AttachmentImage
+        session={session()}
+        attachment={{ url: source, kind: "image" }}
+        source={source}
+        preview="https://image.test/one.medium.webp"
+      />,
+    );
+    await fail(view);
+    expect(view.container.querySelector("img")).toHaveAttribute("src", source);
+  },
+);
