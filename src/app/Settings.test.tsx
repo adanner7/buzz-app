@@ -454,10 +454,10 @@ it.each([false, true])("groups plugins (Essentials=%s)", async (essentials) => {
     within(content)
       .getAllByRole("heading", { level: 3 })
       .map((heading) => heading.textContent),
-  ).toEqual(["Messaging & calls3 plugins", "Agents1 plugin", "Other1 plugin"]);
+  ).toEqual(["Communication3 plugins", "Agents1 plugin", "Other1 plugin"]);
   const communication = within(content)
     .getByRole("heading", {
-      name: /^Messaging & calls/,
+      name: /^Communication/,
     })
     .closest('[role="region"]');
   expect(communication).not.toBeNull();

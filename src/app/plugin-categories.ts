@@ -12,14 +12,14 @@ import {
 } from "../shared/design-system/icons";
 
 export const pluginCategoryDefinitions = [
-  { id: "catch-up", label: "Catch up & search", icon: MagnifyingGlassIcon },
-  { id: "messaging", label: "Messaging & calls", icon: ChatsCircleIcon },
+  { id: "catch-up", label: "Catch up", icon: MagnifyingGlassIcon },
+  { id: "messaging", label: "Communication", icon: ChatsCircleIcon },
   { id: "docs-files", label: "Docs & files", icon: FileTextIcon },
-  { id: "tasks-projects", label: "Tasks & projects", icon: ListChecksIcon },
+  { id: "tasks-projects", label: "Tasks", icon: ListChecksIcon },
   { id: "agents", label: "Agents", icon: RobotIcon },
   { id: "engineering", label: "Engineering", icon: CodeIcon },
-  { id: "data-insights", label: "Data & insights", icon: ChartBarIcon },
-  { id: "people-communities", label: "People & communities", icon: UsersIcon },
+  { id: "data-insights", label: "Analytics", icon: ChartBarIcon },
+  { id: "people-communities", label: "Community", icon: UsersIcon },
   { id: "customize", label: "Appearance", icon: PaletteIcon },
 ] as const;
 

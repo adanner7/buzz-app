@@ -712,18 +712,8 @@ function namedRows({ developmentPaused = false } = {}) {
 }
 
 it.each([
-  [
-    "reminders",
-    "Reminders — Tasks & projects",
-    "Reminders",
-    "Tasks & projects",
-  ],
-  [
-    "channels",
-    "Channels — People & communities",
-    "Channels",
-    "People & communities",
-  ],
+  ["reminders", "Reminders — Tasks", "Reminders", "Tasks"],
+  ["channels", "Channels — Community", "Channels", "Community"],
   ["color mode", "Color mode — Appearance", "Color mode", "Appearance"],
   ["sound", "Sound — Notifications", "Sound", "Notifications"],
   [
