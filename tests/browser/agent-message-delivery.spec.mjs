@@ -265,7 +265,7 @@ test("backs off after rate limiting and confirms a lost acknowledgement by exact
     wakeStatus: "pending",
   });
 
-  await openDelivery(page, sourceOrigin, false);
+  await openDelivery(page, sourceOrigin);
   await page.clock.setFixedTime(start + 15_000);
   const receipt = await page.evaluate(async (event) => {
     globalThis.deliveryTest.observeOnRead(event);
