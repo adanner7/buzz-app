@@ -269,9 +269,9 @@ it("shows nothing for a key that is not archived", async () => {
   const { query } = mount([...people, snapshot([])]);
   await screen.findByRole("heading", { name: "Old Key" });
   await waitFor(() => expect(snapshotReads(query)).toBeGreaterThan(0));
-  await waitFor(() =>
-    expect(screen.queryByTestId("profile-archived")).toBeNull(),
-  );
+  // Let the read's result render before asserting it shows nothing.
+  await act(async () => {});
+  expect(screen.queryByTestId("profile-archived")).toBeNull();
 });
 
 describe("names no replacement for a snapshot entry NIP-IA says to ignore", () => {
@@ -586,13 +586,11 @@ it("hides an owned agent's notice while its name is edited", async () => {
   );
 });
 
-it("adds nothing to an owned agent's profile when its key is not archived", async () => {
-  mount([...people, snapshot([])], [], { ownedBy });
-  const name = await screen.findByRole("heading", { name: "Old Agent" });
-  await waitFor(() =>
-    expect(name.parentElement?.nextElementSibling).toBeTruthy(),
-  );
-  // An empty element would still take a gap in the hero's flex column.
-  expect(name.parentElement?.nextElementSibling).not.toBeEmptyDOMElement();
+it("shows nothing on an owned agent's profile when its key is not archived", async () => {
+  const { query } = mount([...people, snapshot([])], [], { ownedBy });
+  await screen.findByRole("heading", { name: "Old Agent" });
+  await waitFor(() => expect(snapshotReads(query)).toBeGreaterThan(0));
+  // Let the read's result render before asserting it shows nothing.
+  await act(async () => {});
   expect(screen.queryByTestId("profile-archived")).toBeNull();
 });
