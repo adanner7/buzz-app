@@ -92,6 +92,7 @@ import { AgentSaveButton } from "./AgentSaveButton";
 import { useOpenTranscript } from "./OpenedConversation";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { isBundledOwner } from "../../plugins/provenance";
+import { pluginInstalled } from "../../plugins/status";
 import {
   awaitRecommendation,
   candidatesFor,
@@ -3039,6 +3040,7 @@ export class AgentsService extends Service implements Agents {
     admission?: true,
   ) {
     const { caller } = operation;
+    if (pluginInstalled(this.ctx, operation.plugin) === false) return "denied";
     // Only an applied, complete native list can settle a missing membership.
     if (
       this.state.status === "ready" &&

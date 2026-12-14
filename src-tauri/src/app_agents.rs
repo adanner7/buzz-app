@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions, TryLockError};
+use std::future::{poll_fn, Future};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -1164,7 +1165,7 @@ pub(crate) async fn app_agent_post_message(
     signed: Value,
     on_prepared: Channel<String>,
 ) -> Result<&'static str, String> {
-    let page = state.message_dispatches.lock().page;
+    let page = state.message_dispatches.page();
     let event: nostr::event::Event =
         serde_json::from_value(signed.clone()).map_err(|_| "Invalid queued agent message")?;
     if event.kind.as_u16() != 9 || event.pubkey.to_hex() != identity.pubkey {
@@ -1185,12 +1186,13 @@ pub(crate) async fn app_agent_post_message(
     let Ok(request) = agent_post_request(&agent, &key, evidence.header(), &signed) else {
         return Ok("retry");
     };
-    Ok(queued_post(request, signed, evidence, async {
-        state.message_dispatches.allow(page, on_prepared).await
-            && event.created_at.as_secs().saturating_add(15 * 60)
-                >= nostr::types::Timestamp::now().as_secs()
-    })
-    .await)
+    if !page.allow(on_prepared).await
+        || event.created_at.as_secs().saturating_add(15 * 60)
+            < nostr::types::Timestamp::now().as_secs()
+    {
+        return Ok("retry");
+    }
+    Ok(queued_post(request, signed, evidence, page).await)
 }
 
 /// One-shot check against the webview's applied route, after native preparation.
@@ -1216,19 +1218,33 @@ impl MessageDispatches {
         state.pending.clear();
     }
 
+    fn page(&self) -> MessagePage<'_> {
+        MessagePage {
+            dispatches: self,
+            generation: self.lock().page,
+        }
+    }
+
     fn reply(&self, id: &str, allowed: bool) {
         if let Some(sender) = self.lock().pending.remove(id) {
             let _ = sender.send(allowed);
         }
     }
+}
 
-    async fn allow(&self, page: u64, on_prepared: Channel<String>) -> bool {
+struct MessagePage<'a> {
+    dispatches: &'a MessageDispatches,
+    generation: u64,
+}
+
+impl MessagePage<'_> {
+    async fn allow(&self, on_prepared: Channel<String>) -> bool {
         let id = uuid::Uuid::new_v4().to_string();
         let (sender, receiver) = oneshot::channel();
         {
-            let mut state = self.lock();
+            let mut state = self.dispatches.lock();
             state.pending.retain(|_, sender| !sender.is_closed());
-            if state.page != page || state.pending.len() >= 8 {
+            if state.page != self.generation || state.pending.len() >= 8 {
                 return false;
             }
             state.pending.insert(id.clone(), sender);
@@ -1238,10 +1254,29 @@ impl MessageDispatches {
                 tokio::time::timeout(Duration::from_secs(5), receiver).await,
                 Ok(Ok(true))
             );
-        let mut state = self.lock();
+        let mut state = self.dispatches.lock();
         state.pending.remove(&id);
         // A reply can already be in the receiver when a new document starts.
-        allowed && state.page == page
+        allowed && state.page == self.generation
+    }
+
+    async fn start<T>(self, request: impl Future<Output = T>) -> Option<T> {
+        use std::task::Poll;
+        let mut request = std::pin::pin!(request);
+        let mut started = false;
+        poll_fn(|cx| {
+            if started {
+                return request.as_mut().poll(cx).map(Some);
+            }
+            // Linearize the first poll that enters HTTP dispatch with page reset.
+            let state = self.dispatches.lock();
+            if state.page != self.generation {
+                return Poll::Ready(None);
+            }
+            started = true;
+            request.as_mut().poll(cx).map(Some)
+        })
+        .await
     }
 }
 
@@ -1258,21 +1293,21 @@ async fn queued_post(
     request: reqwest::RequestBuilder,
     signed: Value,
     evidence: Admission,
-    can_dispatch: impl std::future::Future<Output = bool>,
+    page: MessagePage<'_>,
 ) -> &'static str {
-    if !can_dispatch.await {
+    if evidence.dispatch().is_err() {
         return "retry";
     }
+    let Some(receipt) = page.start(post_receipt(request, signed)).await else {
+        return "retry";
+    };
     evidence
-        .run(true, async {
-            match post_receipt(request, signed).await {
-                Ok(_) => Ok("confirmed"),
-                Err(PostError::Refused(_)) => Ok("refused"),
-                Err(PostError::Retryable(_)) => Ok("retry"),
-                Err(PostError::Uncertain(_)) => Ok("unknown"),
-            }
+        .commit(true, || match receipt {
+            Ok(_) => Ok("confirmed"),
+            Err(PostError::Refused(_)) => Ok("refused"),
+            Err(PostError::Retryable(_)) => Ok("retry"),
+            Err(PostError::Uncertain(_)) => Ok("unknown"),
         })
-        .await
         .unwrap_or("unknown")
 }
 
@@ -2654,9 +2689,12 @@ mod tests {
                 Ok(())
             })
         };
-        assert!(dispatches.allow(0, approval(false)).await);
-        assert!(!dispatches.allow(0, approval(true)).await);
-        assert!(dispatches.allow(1, approval(false)).await);
+        assert!(!dispatches.page().allow(approval(true)).await);
+        let page = dispatches.page();
+        assert!(page.allow(approval(false)).await);
+        dispatches.reset();
+        let started = page.start(async { true }).await;
+        assert_eq!(started, None);
     }
 
     #[tokio::test]
@@ -2675,9 +2713,10 @@ mod tests {
                 vec![vec!["h".into(), "example".into()]],
             )
             .unwrap();
-        let send = |relay: &AppAgent, admission: Admission, signed: Value, allowed| {
+        let dispatches = MessageDispatches::default();
+        let send = |relay: &AppAgent, admission: Admission, signed: Value| {
             let request = agent_post_request(relay, &key, admission.header(), &signed).unwrap();
-            queued_post(request, signed, admission, async move { allowed })
+            queued_post(request, signed, admission, dispatches.page())
         };
         let stamp = tokens.stamp(&agent.pubkey, &agent.relay).unwrap();
         let receipt = serde_json::json!({"accepted": true, "event_id": signed["id"]}).to_string();
@@ -2687,10 +2726,7 @@ mod tests {
             ..agent.clone()
         };
         let admission = tokens.authorize(&agent, &key, stamp).await.unwrap();
-        assert_eq!(
-            send(&relay, admission, signed.clone(), true).await,
-            "confirmed"
-        );
+        assert_eq!(send(&relay, admission, signed.clone()).await, "confirmed");
         let request = read.await.unwrap();
         let (_, body) = request.split_once("\r\n\r\n").unwrap();
         assert_eq!(serde_json::from_str::<Value>(body).unwrap(), signed);
@@ -2704,7 +2740,16 @@ mod tests {
             ..agent.clone()
         };
         let admission = tokens.authorize(&agent, &key, stamp).await.unwrap();
-        assert_eq!(send(&relay, admission, signed.clone(), true).await, "retry");
+        assert_eq!(send(&relay, admission, signed.clone()).await, "retry");
+        read.await.unwrap();
+
+        let (origin, read) = answer_once("200 OK", r#"{"accepted":true,"event_id":"wrong"}"#).await;
+        let relay = AppAgent {
+            relay: origin,
+            ..agent.clone()
+        };
+        let admission = tokens.authorize(&agent, &key, stamp).await.unwrap();
+        assert_eq!(send(&relay, admission, signed.clone()).await, "unknown");
         read.await.unwrap();
 
         let (origin, read) = answer_once("200 OK", "{}").await;
@@ -2713,21 +2758,10 @@ mod tests {
             ..agent.clone()
         };
         let admission = tokens.authorize(&agent, &key, stamp).await.unwrap();
-        assert_eq!(
-            send(&relay, admission, signed.clone(), false).await,
-            "retry"
-        );
+        tokens.forget_row(&agent.pubkey, &agent.relay).unwrap();
+        assert_eq!(send(&relay, admission, signed).await, "retry");
         assert!(!read.is_finished());
         read.abort();
-
-        let (origin, read) = answer_once("200 OK", r#"{"accepted":true,"event_id":"wrong"}"#).await;
-        let relay = AppAgent {
-            relay: origin,
-            ..agent.clone()
-        };
-        let admission = tokens.authorize(&agent, &key, stamp).await.unwrap();
-        assert_eq!(send(&relay, admission, signed, true).await, "unknown");
-        read.await.unwrap();
     }
 
     #[test]
