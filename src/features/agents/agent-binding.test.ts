@@ -384,3 +384,35 @@ it("keeps an agent's turn running when its connection is replaced", async () => 
     expect(view).toEqual({ running: [bot], relay: second.relay });
   expect(signal?.aborted).toBe(false);
 });
+
+it("answers a mention posted while its connection was replaced, once", async () => {
+  const f = await setup({
+    identities: agents.slice(0, 1).map((a) => ({ ...a })),
+  });
+  await vi.waitFor(() => expect(f.service.snapshot().running).toHaveLength(1));
+  const agent = { key: bot, owner: viewer, pubkey: bot };
+  const before = Math.floor(Date.now() / 1000);
+  f.service.connectAgent(agent, own(bot));
+  const gap = event("gap", {
+    pubkey: viewer,
+    created_at: before + 5,
+    tags: [
+      ["h", channel],
+      ["p", bot],
+    ],
+  });
+  // The replacement connects well after the mention was posted.
+  const now = vi.spyOn(Date, "now").mockReturnValue((before + 60) * 1000);
+  try {
+    const second = own(bot);
+    f.service.connectAgent(agent, second);
+    // Replay sends it again, as each resubscription does; it runs once.
+    second.fake.emit({ events: [gap], replay: true });
+    second.fake.emit({ events: [gap], replay: true });
+    await vi.waitFor(() => expect(f.run).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(f.run).toHaveBeenCalledTimes(1);
+  } finally {
+    now.mockRestore();
+  }
+});

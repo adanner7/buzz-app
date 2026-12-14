@@ -597,6 +597,8 @@ type OwnConnection = Pick<Binding, "attending" | "controlling"> & {
   binding: AgentBinding;
   session: RelaySession;
   scope: string;
+  /** When its listener started; a same-scope replacement keeps it. */
+  start: number;
   close: () => void;
   stop: () => void;
 };
@@ -8084,10 +8086,13 @@ export class AgentsService extends Service implements Agents {
     // A replaced connection is swapped, not removed, so nothing sees the
     // agent stop and its turns carry on.
     const previous = own.get(agent.key);
-    const connection: Connection = {
-      epoch: 0,
-      start: Math.floor(Date.now() / 1000),
-    };
+    // Like an owner reload, a replacement listens from where the replaced
+    // connection did, so replay and catch-up keep what was posted between.
+    const start =
+      previous?.scope === live.scope
+        ? previous.start
+        : Math.floor(Date.now() / 1000);
+    const connection: Connection = { epoch: 0, start };
     const community = {
       origin: live.origin,
       scope: live.scope,
@@ -8118,6 +8123,7 @@ export class AgentsService extends Service implements Agents {
       binding,
       session: live.session,
       scope: live.scope,
+      start,
       close,
       stop: () => {
         if (own.get(agent.key) !== entry) return;
