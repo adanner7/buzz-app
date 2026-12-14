@@ -73,6 +73,7 @@ import { createMediaSeek, type MediaSeek } from "./collapsed-media";
 import type { DetailsState } from "./DetailsMessage";
 import { MessageRow, type MessageLinkOrigin } from "./MessageRow";
 import { findMessageRenderer } from "../conversation/MessageBody";
+import { TargetOpenerProvider } from "../conversation/opener";
 import { MessageContextMenus } from "./MessageActionBar";
 import {
   continuesMessageGroup,
@@ -3304,7 +3305,11 @@ function ThreadMessages({
         </section>
         {/* After the history, so keyboard order follows the card's place
             between the history and the composer. */}
-        {sheet}
+        {sheet && (
+          <TargetOpenerProvider canOpen={canOpenLink} open={onOpenLink}>
+            {sheet}
+          </TargetOpenerProvider>
+        )}
         <DialogBarMaterial className={styles.threadEdgeBottom} />
       </div>
       {/* After the scroller, so its ref is attached when this registers. */}

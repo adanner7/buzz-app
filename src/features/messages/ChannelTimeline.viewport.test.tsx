@@ -14,6 +14,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { stubAvatarBrowserApis } from "../agents/avatar-testing";
 stubAvatarBrowserApis();
 import { ChannelTimeline } from "./ChannelTimeline";
+import { PluginMarkdown } from "./PluginMarkdown";
 import { TypingIndicator } from "./TypingIndicator";
 import styles from "./Messages.module.css";
 import { createRelaySession } from "../relay/session";
@@ -614,6 +615,54 @@ it("wakes reading when the trailing card's layer scrolls", () => {
     .closest(`.${styles.trailingSheet}`);
   fireEvent.scroll(layer as Element);
   expect(positioned).toHaveBeenCalled();
+});
+
+it("routes PluginMarkdown links in the trailing slot through the timeline's onOpenLink and leaves modified clicks to the browser", () => {
+  const { owner, updates, content } = activityFixture();
+  const onOpenLink = vi.fn(() => true);
+  try {
+    render(
+      cloneElement(content(updates(2)), {
+        onOpenLink,
+        canOpenLink: () => true,
+        trailing: {
+          restHeight: 124,
+          content: () => (
+            <PluginMarkdown content="[Issue #7](https://example.org/issues/7)" />
+          ),
+        },
+      }),
+    );
+    const link = screen.getByRole("link", { name: "Issue #7" });
+    const plain = new MouseEvent("click", { bubbles: true, cancelable: true });
+    fireEvent(link, plain);
+    expect(plain.defaultPrevented).toBe(true);
+    expect(onOpenLink).toHaveBeenCalledExactlyOnceWith(
+      "https://example.org/issues/7",
+    );
+
+    onOpenLink.mockClear();
+    const modified = new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+    });
+    let prevented: boolean | undefined;
+    document.addEventListener(
+      "click",
+      (event) => {
+        prevented = event.defaultPrevented;
+        event.preventDefault();
+      },
+      { once: true },
+    );
+    fireEvent(link, modified);
+    expect(prevented).toBe(false);
+    expect(onOpenLink).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    owner.dispose();
+  }
 });
 
 it("starts visible and retained steps with author artwork after a hidden predecessor", () => {

@@ -21,6 +21,7 @@ import {
   signed,
   threadWindowPage,
 } from "../relay/testing";
+import { PluginMarkdown } from "./PluginMarkdown";
 import { ThreadPanel } from "./ThreadPanel";
 import { createAgentActivity } from "../agents/activity";
 import { createLocalAgentActivity } from "../agents/local-activity";
@@ -242,6 +243,76 @@ it("keeps a standalone activity root subscribed to its request through completio
     cleanup();
     release();
     activity.dispose();
+    owner.dispose();
+  }
+});
+
+it("routes PluginMarkdown links in a thread's trailing slot through onOpenLink and leaves modified clicks to the browser", async () => {
+  const author = keypair();
+  const root = message(author, "a", "Thread root", 1);
+  const wire = scriptedTransport(keypair().pubkey, keypair().pubkey);
+  let traffic!: LiveCallbacks;
+  const owner = createRelaySession({
+    ...wire.transport,
+    subscribe(callbacks) {
+      traffic = callbacks;
+      return { update() {}, retry() {}, dispose() {} };
+    },
+    query(filters, signal) {
+      return filters[0]?.kinds?.includes(30315)
+        ? Promise.resolve([])
+        : wire.transport.query(filters, signal);
+    },
+  });
+  traffic.receive([root]);
+  const onOpenLink = vi.fn(() => true);
+  try {
+    render(
+      <ThreadPanel
+        session={owner.session}
+        scope="thread-trailing-test"
+        channelName="A"
+        channelId="a"
+        messageId={root.id}
+        close={() => {}}
+        onOpenLink={onOpenLink}
+        canOpenLink={() => true}
+        trailing={{
+          restHeight: 124,
+          content: () => (
+            <PluginMarkdown content="[Doc](https://example.org/docs/spec)" />
+          ),
+        }}
+      />,
+    );
+    const link = await screen.findByRole("link", { name: "Doc" });
+    const plain = new MouseEvent("click", { bubbles: true, cancelable: true });
+    fireEvent(link, plain);
+    expect(plain.defaultPrevented).toBe(true);
+    expect(onOpenLink).toHaveBeenCalledExactlyOnceWith(
+      "https://example.org/docs/spec",
+    );
+
+    onOpenLink.mockClear();
+    const modified = new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+    });
+    let prevented: boolean | undefined;
+    document.addEventListener(
+      "click",
+      (event) => {
+        prevented = event.defaultPrevented;
+        event.preventDefault();
+      },
+      { once: true },
+    );
+    fireEvent(link, modified);
+    expect(prevented).toBe(false);
+    expect(onOpenLink).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
     owner.dispose();
   }
 });
