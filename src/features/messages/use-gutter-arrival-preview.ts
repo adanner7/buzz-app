@@ -634,14 +634,36 @@ export function useGutterArrivalPreview({
     }
   }, [enabled, documentActive, expandedIds, dismiss]);
 
-  useEffect(
+  // Clean up timers, transient previews, and arrival baseline on unmount or
+  // React `<Activity mode="hidden">` concealment so revealing a retained page
+  // never leaves a stale callout stuck or replays rows added while hidden.
+  useLayoutEffect(
     () => () => {
       clearActiveTimers();
-      if (promptExitTimer.current !== undefined)
+      if (promptExitTimer.current !== undefined) {
         clearTimeout(promptExitTimer.current);
-      if (pulseTimer.current !== undefined) clearTimeout(pulseTimer.current);
+        promptExitTimer.current = undefined;
+      }
+      if (pulseTimer.current !== undefined) {
+        clearTimeout(pulseTimer.current);
+        pulseTimer.current = undefined;
+      }
+      pauseSources.current.clear();
+      activeRef.current = null;
+      emitProgress(null);
+      seen.current = {
+        initialized: false,
+        ids: new Set(),
+        floor: 0,
+        tailId: undefined,
+        wasPaging: false,
+        wasDetached: false,
+      };
+      setActive(null);
+      setExiting(null);
+      setPulse(null);
     },
-    [clearActiveTimers],
+    [clearActiveTimers, emitProgress],
   );
 
   const getProgress = useCallback(() => {

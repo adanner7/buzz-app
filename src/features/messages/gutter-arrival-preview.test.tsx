@@ -10,6 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import {
+  Activity,
   Children,
   forwardRef,
   useImperativeHandle,
@@ -827,5 +828,100 @@ it("baselines after refresh and presentation enablement, dismisses when pane is 
     within(
       requireElement<HTMLElement>('[data-gutter-arrival="active"]'),
     ).getByText("Arrived after enabling Gutter marks"),
+  ).toBeVisible();
+});
+
+it("clears active previews and re-baselines across React Activity hide/reveal without replaying hidden arrivals", () => {
+  const owner = createRelaySession({
+    viewer: VIEWER,
+    relayAuthor: "relay-pubkey",
+    query: async () => [],
+    media: () => undefined,
+  });
+  owners.push(owner);
+  setThreadTitlePresentation(SCOPE, CHANNEL, "gutter");
+  const initialRows = [
+    makeMessage("act-seed-1", {
+      createdAt: 1792152000,
+      content: "Earlier chat",
+    }),
+    makeMessage("act-seed-2", {
+      createdAt: 1792152010,
+      content: "Settled title",
+      threadTitle: true,
+    }),
+  ];
+  const renderWithActivity = (
+    mode: "visible" | "hidden",
+    rows: readonly ChannelMessage[],
+  ) => (
+    <Activity mode={mode}>
+      <ChannelTimeline
+        transient
+        channelId={CHANNEL}
+        scope={SCOPE}
+        viewer={VIEWER}
+        queries={owner.session}
+        window={makeWindow(rows)}
+        onOpenLink={() => false}
+        onOpenThread={() => {}}
+      />
+    </Activity>
+  );
+
+  const view = render(renderWithActivity("visible", initialRows));
+  expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
+
+  // Trigger a live arrival mid-hold.
+  const midHoldRow = makeMessage("act-live-1", {
+    createdAt: 1792152020,
+    content: "Mid-hold arrival before Activity hide",
+    threadTitle: true,
+  });
+  view.rerender(renderWithActivity("visible", [...initialRows, midHoldRow]));
+  expect(
+    within(
+      requireElement<HTMLElement>('[data-gutter-arrival="active"]'),
+    ).getByText("Mid-hold arrival before Activity hide"),
+  ).toBeVisible();
+
+  // Hide the timeline via React Activity mid-hold, then append a row while hidden.
+  view.rerender(renderWithActivity("hidden", [...initialRows, midHoldRow]));
+  expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
+
+  const hiddenRow = makeMessage("act-hidden-2", {
+    createdAt: 1792152030,
+    content: "Arrived while Activity hidden",
+    threadTitle: true,
+  });
+  view.rerender(
+    renderWithActivity("hidden", [...initialRows, midHoldRow, hiddenRow]),
+  );
+  expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
+
+  // Reveal the timeline: neither the pre-hide preview nor the while-hidden row appears.
+  view.rerender(
+    renderWithActivity("visible", [...initialRows, midHoldRow, hiddenRow]),
+  );
+  expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
+
+  // A subsequent live row after reveal does open an arrival preview.
+  const afterRevealRow = makeMessage("act-live-3", {
+    createdAt: 1792152040,
+    content: "Live arrival after Activity reveal",
+    threadTitle: true,
+  });
+  view.rerender(
+    renderWithActivity("visible", [
+      ...initialRows,
+      midHoldRow,
+      hiddenRow,
+      afterRevealRow,
+    ]),
+  );
+  expect(
+    within(
+      requireElement<HTMLElement>('[data-gutter-arrival="active"]'),
+    ).getByText("Live arrival after Activity reveal"),
   ).toBeVisible();
 });
