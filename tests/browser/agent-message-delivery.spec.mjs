@@ -2,10 +2,15 @@ import { test, expect } from "./source-fixture.mjs";
 
 const endpoint = "/agent-post-test";
 
-async function openDelivery(page, sourceOrigin, seedHistory = true) {
+async function openDelivery(
+  page,
+  sourceOrigin,
+  seedHistory = true,
+  privateChannel = false,
+) {
   await page.goto(`${sourceOrigin}/message-delivery-test`);
   return page.evaluate(
-    async ({ endpoint, seedHistory }) => {
+    async ({ endpoint, seedHistory, privateChannel }) => {
       const { eventDto } = await import("/src/features/relay/events.ts");
       const { createRelaySession } = await import(
         "/src/features/relay/session.ts"
@@ -58,23 +63,27 @@ async function openDelivery(page, sourceOrigin, seedHistory = true) {
           ["e", root.id, "", "reply"],
         ],
       });
-      const roster = (role, version) =>
+      const roster = (role, version, viewerPresent = true) =>
         signed(relay, {
           kind: 39002,
           content: "",
           created_at: 1700000000 + version,
           tags: [
             ["d", channel],
-            ["p", viewer.pubkey, "", "owner"],
+            ...(viewerPresent ? [["p", viewer.pubkey, "", "owner"]] : []),
             ["p", caller.pubkey, "", role],
           ],
         });
       const summary = metadata(relay, channel, "Release", 1700000000, [
-        ["public"],
+        [privateChannel ? "private" : "public"],
         ["t", "forum"],
       ]);
       let receive;
       let queryCount = 0;
+      let observed;
+      let preparation;
+      let prepared = false;
+      let resumeDispatch;
       const app = createRelaySession({
         viewer: viewer.pubkey,
         relayAuthor: relay.pubkey,
@@ -82,15 +91,16 @@ async function openDelivery(page, sourceOrigin, seedHistory = true) {
           queryCount++;
           return [
             ...new Set(
-              filters.flatMap(
-                (filter) =>
-                  filter.kinds?.flatMap((kind) =>
-                    kind === 39002
-                      ? [roster("bot", 0)]
-                      : kind === 39000
-                        ? [summary]
-                        : [],
-                  ) ?? [],
+              filters.flatMap((filter) =>
+                filter.ids?.includes(observed?.id)
+                  ? [observed]
+                  : (filter.kinds?.flatMap((kind) =>
+                      kind === 39002
+                        ? [roster("bot", 0)]
+                        : kind === 39000
+                          ? [summary]
+                          : [],
+                    ) ?? []),
               ),
             ),
           ];
@@ -119,7 +129,18 @@ async function openDelivery(page, sourceOrigin, seedHistory = true) {
           access: (_, route, admission) =>
             session.agentMessageAccess(caller.pubkey, route, admission),
           sign: async (_, template) => eventDto(signed(caller, template)),
-          post: async (_, event) => {
+          async confirmed(_, event) {
+            const found = await session.readRemote([
+              { ids: [event.id], limit: 1 },
+            ]);
+            return found.some(({ id }) => id === event.id);
+          },
+          post: async (_, event, canDispatch) => {
+            if (preparation) {
+              prepared = true;
+              await preparation;
+            }
+            if (!canDispatch()) return "retry";
             const response = await fetch(endpoint, {
               method: "POST",
               body: JSON.stringify(event),
@@ -166,6 +187,18 @@ async function openDelivery(page, sourceOrigin, seedHistory = true) {
           delivery.status({ ...op, plugin: "build-alerts" }, id),
         drain: () => delivery.drain(op.partition, lifetime.signal),
         revoke: () => receive([roster("guest", 1)]),
+        revokeViewer: () => receive([roster("bot", 1, false)]),
+        restoreViewer: () => receive([roster("bot", 2)]),
+        observeOnRead: (event) => {
+          observed = event;
+        },
+        holdDispatch: () => {
+          preparation = new Promise((resolve) => {
+            resumeDispatch = resolve;
+          });
+        },
+        prepared: () => prepared,
+        resumeDispatch: () => resumeDispatch(),
         queryCount: () => queryCount,
         wake: (id, status, crash = false) =>
           delivery.wake(op, id, {
@@ -191,7 +224,7 @@ async function openDelivery(page, sourceOrigin, seedHistory = true) {
         parent: parent.id,
       };
     },
-    { endpoint, seedHistory },
+    { endpoint, seedHistory, privateChannel },
   );
 }
 
@@ -199,6 +232,136 @@ test.beforeEach(async ({ context, sourceOrigin }) => {
   await context.route(`${sourceOrigin}/message-delivery-test`, (route) =>
     route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
   );
+});
+
+test("backs off after rate limiting and confirms a lost acknowledgement by exact ID", async ({
+  page,
+  context,
+  sourceOrigin,
+}) => {
+  const attempts = [];
+  const replies = ["retry", "unknown", "unknown", "refused"];
+  const start = Date.now();
+  await page.clock.setFixedTime(start);
+  await context.route(`${sourceOrigin}${endpoint}`, (route) => {
+    attempts.push(route.request().postDataJSON());
+    return route.fulfill({ json: replies[attempts.length - 1] });
+  });
+  const { recipient } = await openDelivery(page, sourceOrigin);
+  await page.evaluate(async (wake) => {
+    await globalThis.deliveryTest.queue("retry", { wake });
+    await globalThis.deliveryTest.drain();
+    await globalThis.deliveryTest.drain();
+  }, recipient);
+  expect(attempts).toHaveLength(1);
+  await page.clock.setFixedTime(start + 5_000);
+  await page.evaluate(() => globalThis.deliveryTest.drain());
+  expect(attempts).toEqual([attempts[0], attempts[0]]);
+  await expect(
+    page.evaluate(() => globalThis.deliveryTest.status("retry")),
+  ).resolves.toMatchObject({
+    status: "queued",
+    eventId: attempts[0].id,
+    wakeStatus: "pending",
+  });
+
+  await openDelivery(page, sourceOrigin, false);
+  await page.clock.setFixedTime(start + 15_000);
+  const receipt = await page.evaluate(async (event) => {
+    globalThis.deliveryTest.observeOnRead(event);
+    await globalThis.deliveryTest.drain();
+    return globalThis.deliveryTest.status("retry");
+  }, attempts[0]);
+  expect(receipt).toMatchObject({
+    status: "confirmed",
+    eventId: attempts[0].id,
+    wakeStatus: "pending",
+  });
+  expect(attempts).toHaveLength(2);
+
+  await page.evaluate(async (wake) => {
+    await globalThis.deliveryTest.queue("terminal", { wake });
+    await globalThis.deliveryTest.drain();
+  }, recipient);
+  await page.clock.setFixedTime(start + 20_000);
+  const terminal = await page.evaluate(async () => {
+    await globalThis.deliveryTest.drain();
+    return globalThis.deliveryTest.status("terminal");
+  });
+  expect(terminal).toMatchObject({
+    status: "unknown",
+    eventId: attempts[2].id,
+    wakeStatus: "dropped",
+  });
+  expect(attempts[3]).toEqual(attempts[2]);
+});
+
+test("drops queued posts when the viewer loses private access during preparation", async ({
+  page,
+  context,
+  sourceOrigin,
+}) => {
+  let posts = 0;
+  await context.route(`${sourceOrigin}${endpoint}`, (route) => {
+    posts++;
+    return route.fulfill({ json: "confirmed" });
+  });
+  await openDelivery(page, sourceOrigin, true, true);
+  await page.evaluate(async () => {
+    const host = globalThis.deliveryTest;
+    await host.queue("preparing");
+    await host.queue("waiting");
+    host.holdDispatch();
+    void host.drain();
+  });
+  await expect
+    .poll(() => page.evaluate(() => globalThis.deliveryTest.prepared()))
+    .toBe(true);
+  await page.evaluate(() => {
+    globalThis.deliveryTest.revokeViewer();
+    globalThis.deliveryTest.resumeDispatch();
+  });
+  const status = (id) =>
+    page.evaluate((id) => globalThis.deliveryTest.status(id), id);
+  await expect
+    .poll(async () => (await status("waiting")).status)
+    .toBe("refused");
+  await expect(status("preparing")).resolves.toMatchObject({
+    status: "refused",
+  });
+  await page.evaluate(async () => {
+    globalThis.deliveryTest.restoreViewer();
+    await globalThis.deliveryTest.drain();
+  });
+  expect(posts).toBe(0);
+});
+
+test("admits at most one partition budget under concurrent submissions", async ({
+  page,
+  context,
+  sourceOrigin,
+}) => {
+  let posts = 0;
+  await context.route(`${sourceOrigin}${endpoint}`, (route) => {
+    posts++;
+    return route.fulfill({ json: "confirmed" });
+  });
+  await openDelivery(page, sourceOrigin);
+  const entries = await page.evaluate(async () => {
+    const host = globalThis.deliveryTest;
+    const outcomes = await Promise.allSettled(
+      Array.from({ length: 65 }, (_, index) => host.queue(`post-${index}`)),
+    );
+    await host.drain();
+    return outcomes.map((outcome) =>
+      outcome.status === "fulfilled"
+        ? outcome.value.status
+        : outcome.reason.message,
+    );
+  });
+  expect(entries.filter((status) => status === "queued")).toHaveLength(64);
+  expect(entries).toContain("The caller-signed message queue is full");
+  expect(posts).toBe(4);
 });
 
 test("commits while the relay is held and replays the same caller-signed post after reload", async ({
@@ -261,6 +424,7 @@ test("commits while the relay is held and replays the same caller-signed post af
     ).resolves.toEqual({
       operationId: "post",
       status: "queued",
+      eventId: attempts[0].id,
       wakeStatus: "pending",
     });
     await restored.evaluate(() => globalThis.deliveryTest.drain());
@@ -371,5 +535,6 @@ test("keeps immutable intent, checks applied caller access and keeps uncertain w
     wakes: 1,
   });
   expect(effects.postOnly.wakeStatus).toBeUndefined();
+  expect(effects.isolated.eventId).toBeUndefined();
   expect(posts).toBe(2);
 });

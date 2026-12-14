@@ -162,17 +162,23 @@ is slow.
 Call `queueMessage({ operationId, channel, root?, replyTo?, text, wake? })`.
 The caller must have locally verified posting permission. Use `root` for a
 thread and `replyTo` for a nested reply within that thread. Text can be up to
-32 KiB in UTF-8. The host saves
-that route and the optional recipient's agent key. It rechecks posting
-permission when it delivers and submits the same signed event on recovery.
+32 KiB in UTF-8. The host saves that route and the optional recipient's
+agent key. It limits pending messages per account and community. When
+the queue is full, admission fails and the tool can try again later.
+The host rechecks posting permission at dispatch, backs off after
+temporary failures, and reuses the same signed event on recovery.
 The host returns after the local journal commits. Reuse the same ID for a
 retry. It belongs to this plugin, community, account and calling agent.
 Changing any part of the intent under the same ID fails.
 
 In background work, use `messageDelivery.status(caller, operationId)` to get
-`queued`, `confirmed`, `refused` or `unknown`. A confirmed receipt includes
-the event ID. An unknown receipt can mean the relay received the event.
-Keep the operation ID when you need to recover the result.
+`queued`, `confirmed`, `refused` or `unknown`. A queued post can already
+have reached the relay. After an uncertain attempt, the host checks the
+exact event ID before replay. An unknown receipt with an event ID means
+replay stopped and delivery is unresolved. An unknown receipt with no event ID
+means no receipt was found. A saved wake is dropped when the post is
+refused or ends in terminal uncertainty. Keep the operation ID to recover
+the result.
 
 For a post with a saved wake recipient, store your wake policy context
 before admission so you can rebuild the guard after a restart. Call

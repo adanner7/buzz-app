@@ -7,20 +7,61 @@ type Key = [
   operationId: string,
 ];
 
-export function agentMessageStorage(factory: IDBFactory) {
-  const database = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = factory.open("buzz-agent-messages-v1", 1);
-    request.onupgradeneeded = () => {
-      const rows = request.result.createObjectStore("messages", {
-        keyPath: "key",
-      });
-      rows.createIndex("partition", "partition");
-      rows.createIndex("pending", "pending");
+// Each pending row holds at most one 32 KiB message and its routing data.
+const MAX_PENDING = 64;
+const DRAIN_BATCH = 4;
+
+function openMessageJournal(factory: IDBFactory) {
+  return new Promise<IDBDatabase>((resolve, reject) => {
+    const request = factory.open("buzz-agent-messages-v1", 2);
+    request.onupgradeneeded = ({ oldVersion }) => {
+      if (oldVersion === 0) {
+        const rows = request.result.createObjectStore("messages", {
+          keyPath: "key",
+        });
+        rows.createIndex("partition", "partition");
+        rows.createIndex("pending", "pending");
+        rows.createIndex("due", ["pending", "retryAt"]);
+        return;
+      }
+      const rows = request.transaction?.objectStore("messages");
+      if (!rows) throw new Error("Message journal upgrade has no transaction");
+      rows.createIndex("due", ["pending", "retryAt"]);
+      const requestRows = rows.index("pending").openCursor();
+      requestRows.onsuccess = () => {
+        const cursor = requestRows.result;
+        if (!cursor) return;
+        cursor.update({ ...cursor.value, retryAt: 0 });
+        cursor.continue();
+      };
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
     request.onerror = () => reject(request.error);
   });
+}
 
+function admitPending(
+  store: IDBObjectStore,
+  row: MessageDeliveryRow,
+  finish: (row: MessageDeliveryRow) => void,
+  fail: (error: unknown) => void,
+) {
+  const count = store.index("pending").count(row.partition);
+  count.onsuccess = () => {
+    if (count.result >= MAX_PENDING) {
+      fail(new Error("The caller-signed message queue is full"));
+      return;
+    }
+    store.add(row);
+    finish(row);
+  };
+}
+
+export function agentMessageStorage(factory: IDBFactory) {
+  const database = openMessageJournal(factory);
   async function transaction<T>(
     mode: IDBTransactionMode,
     run: (
@@ -71,6 +112,8 @@ export function agentMessageStorage(factory: IDBFactory) {
           request.onsuccess = () => {
             try {
               const next = update(request.result);
+              if (next?.pending && !request.result)
+                return admitPending(store, next, finish, fail);
               if (next && next !== request.result) store.put(next);
               finish(next);
             } catch (error) {
@@ -79,9 +122,10 @@ export function agentMessageStorage(factory: IDBFactory) {
           };
         },
       ),
-    pending: (partition: string) =>
+    due: (partition: string, now: number) =>
       transaction<MessageDeliveryRow[]>("readonly", (store, finish) => {
-        const request = store.index("pending").getAll(partition);
+        const range = IDBKeyRange.bound([partition, 0], [partition, now]);
+        const request = store.index("due").getAll(range, DRAIN_BATCH);
         request.onsuccess = () => finish(request.result);
       }),
     purge: (partition: string) =>

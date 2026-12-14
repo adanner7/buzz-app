@@ -310,6 +310,7 @@ fn main() {
             "app_agent_publish",
             "app_agent_sign_message",
             "app_agent_post_message",
+            "app_agent_dispatch_message",
             "app_agent_control_decode",
             "app_agent_control_answer",
             "app_agent_publish_profile",

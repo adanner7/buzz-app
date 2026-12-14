@@ -3735,6 +3735,7 @@ export function createRelaySession(
     ): "allowed" | "denied" | "unknown" {
       if (closed || revoking || cacheClearing || options.cachedOnly)
         return "unknown";
+      if (channels.queries.revoked?.(channel)) return "denied";
       const summary = channels.queries.get?.(channel);
       if (
         !summary ||

@@ -14,6 +14,8 @@ use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use tauri::ipc::Channel;
+use tokio::sync::oneshot;
 
 use crate::federated_identity::{
     agent::{Admission, AgentTokens, RelinkFailure, Stamp},
@@ -56,6 +58,7 @@ pub(crate) struct AppAgentHost {
     tokens: AgentTokens,
     /// Serializes owner prompts, without holding cross-process identity/custody locks.
     protection_upgrade: Arc<Mutex<()>>,
+    message_dispatches: Arc<MessageDispatches>,
 }
 impl AppAgentHost {
     /// `packaged` is false for a dev build, which steps aside for a packaged app.
@@ -103,6 +106,7 @@ impl AppAgentHost {
             }),
             tokens,
             protection_upgrade: Arc::default(),
+            message_dispatches: Arc::default(),
         }
     }
     /// The saved identities, for readers outside Agents such as the inventory.
@@ -164,6 +168,7 @@ impl AppAgentHost {
     }
     /// Lets go of the removals the page held, as a new page starts none.
     pub(crate) fn page_load(&self) {
+        self.message_dispatches.pending().clear();
         let mut removals = self.removals();
         removals.page += 1;
         removals.held.clear();
@@ -1157,6 +1162,7 @@ pub(crate) async fn app_agent_post_message(
     state: tauri::State<'_, AppAgentHost>,
     identity: MessageIdentity,
     signed: Value,
+    on_prepared: Channel<String>,
 ) -> Result<&'static str, String> {
     let event: nostr::event::Event =
         serde_json::from_value(signed.clone()).map_err(|_| "Invalid queued agent message")?;
@@ -1166,26 +1172,85 @@ pub(crate) async fn app_agent_post_message(
     event
         .verify()
         .map_err(|_| "Invalid queued agent signature")?;
-    let (agent, key, evidence) = state
+    let Ok((agent, key, evidence)) = state
         .custodian_signer(identity.pubkey, identity.relay)
-        .await?;
+        .await
+    else {
+        return Ok("retry");
+    };
     if agent.owner != identity.owner {
-        return Err("Agent ownership changed".into());
+        return Ok("refused");
     }
-    Ok(queued_post(&agent, &key, evidence, signed).await)
+    let Ok(request) = agent_post_request(&agent, &key, evidence.header(), &signed) else {
+        return Ok("retry");
+    };
+    Ok(queued_post(
+        request,
+        signed,
+        evidence,
+        state.message_dispatches.allow(on_prepared),
+    )
+    .await)
+}
+
+/// One-shot check against the webview's applied route, after native preparation.
+#[derive(Default)]
+struct MessageDispatches(Mutex<HashMap<String, oneshot::Sender<bool>>>);
+
+impl MessageDispatches {
+    fn pending(&self) -> std::sync::MutexGuard<'_, HashMap<String, oneshot::Sender<bool>>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn allow(&self, on_prepared: Channel<String>) -> bool {
+        let id = uuid::Uuid::new_v4().to_string();
+        let (sender, receiver) = oneshot::channel();
+        {
+            let mut pending = self.pending();
+            pending.retain(|_, sender| !sender.is_closed());
+            if pending.len() >= 8 {
+                return false;
+            }
+            pending.insert(id.clone(), sender);
+        }
+        let allowed = on_prepared.send(id.clone()).is_ok()
+            && matches!(
+                tokio::time::timeout(Duration::from_secs(5), receiver).await,
+                Ok(Ok(true))
+            );
+        self.pending().remove(&id);
+        allowed
+    }
+}
+
+#[tauri::command]
+pub(crate) fn app_agent_dispatch_message(
+    state: tauri::State<'_, AppAgentHost>,
+    id: String,
+    allowed: bool,
+) {
+    if let Some(sender) = state.message_dispatches.pending().remove(&id) {
+        let _ = sender.send(allowed);
+    }
 }
 
 async fn queued_post(
-    agent: &AppAgent,
-    key: &Secret,
-    evidence: Admission,
+    request: reqwest::RequestBuilder,
     signed: Value,
+    evidence: Admission,
+    can_dispatch: impl std::future::Future<Output = bool>,
 ) -> &'static str {
+    if !can_dispatch.await {
+        return "retry";
+    }
     evidence
         .run(true, async {
-            match post_receipt(agent, key, evidence.header(), signed).await {
+            match post_receipt(request, signed).await {
                 Ok(_) => Ok("confirmed"),
                 Err(PostError::Refused(_)) => Ok("refused"),
+                Err(PostError::Retryable(_)) => Ok("retry"),
                 Err(PostError::Uncertain(_)) => Ok("unknown"),
             }
         })
@@ -1747,15 +1812,19 @@ async fn post(
     evidence: Option<&str>,
     signed: Value,
 ) -> Result<Value, String> {
-    post_receipt(agent, key, evidence, signed)
+    let request = agent_post_request(agent, key, evidence, &signed)?;
+    post_receipt(request, signed)
         .await
         .map_err(|error| match error {
-            PostError::Refused(message) | PostError::Uncertain(message) => message,
+            PostError::Refused(message)
+            | PostError::Retryable(message)
+            | PostError::Uncertain(message) => message,
         })
 }
 
 enum PostError {
     Refused(String),
+    Retryable(String),
     Uncertain(String),
 }
 
@@ -1771,19 +1840,14 @@ impl From<&str> for PostError {
     }
 }
 
-async fn post_receipt(
+fn agent_post_request(
     agent: &AppAgent,
     key: &Secret,
     evidence: Option<&str>,
-    signed: Value,
-) -> Result<Value, PostError> {
-    let event_id = signed
-        .get("id")
-        .and_then(Value::as_str)
-        .ok_or("Invalid agent event")?
-        .to_owned();
-    let bytes = serde_json::to_vec(&signed).map_err(|_| "Could not encode agent event")?;
-    let response = attach(client()?.post(agent.events_url()), evidence)
+    signed: &Value,
+) -> Result<reqwest::RequestBuilder, String> {
+    let bytes = serde_json::to_vec(signed).map_err(|_| "Could not encode agent event")?;
+    Ok(attach(client()?.post(agent.events_url()), evidence)
         .timeout(Duration::from_secs(20))
         .header("Content-Type", "application/json")
         .header(
@@ -1791,12 +1855,17 @@ async fn post_receipt(
             authorization(agent.http_auth(key, &agent.events_url(), &bytes)?)?,
         )
         .header("x-auth-tag", &agent.auth)
-        .body(bytes)
-        .send()
-        .await
-        .map_err(|_| {
-            format!("Agent event {event_id} unconfirmed; it may or may not have been accepted")
-        })?;
+        .body(bytes))
+}
+
+async fn post_receipt(request: reqwest::RequestBuilder, signed: Value) -> Result<Value, PostError> {
+    let event_id = signed
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("Invalid agent event")?;
+    let response = request.send().await.map_err(|_| {
+        format!("Agent event {event_id} unconfirmed; it may or may not have been accepted")
+    })?;
     let status = response.status();
     let body = response.bytes().await.unwrap_or_default();
     if !status.is_success() {
@@ -1804,16 +1873,18 @@ async fn post_receipt(
             "The community refused the agent event: {}",
             reason(status, &body)
         );
-        return Err(if status.is_client_error() {
-            PostError::Refused(message)
-        } else {
-            PostError::Uncertain(message)
+        use reqwest::StatusCode as Http;
+        return Err(match status {
+            Http::TOO_MANY_REQUESTS => PostError::Retryable(message),
+            Http::REQUEST_TIMEOUT | Http::CONFLICT => PostError::Uncertain(message),
+            _ if status.is_client_error() => PostError::Refused(message),
+            _ => PostError::Uncertain(message),
         });
     }
     let receipt: Value =
         serde_json::from_slice(&body[..body.len().min(16 * 1024)]).unwrap_or(Value::Null);
     if receipt.get("accepted").and_then(Value::as_bool) != Some(true)
-        || receipt.get("event_id").and_then(Value::as_str) != Some(event_id.as_str())
+        || receipt.get("event_id").and_then(Value::as_str) != Some(event_id)
     {
         return Err(PostError::Uncertain(format!(
             "Agent event {event_id} unconfirmed; it may or may not have been accepted"
@@ -2003,6 +2074,7 @@ mod tests {
             hosting: Arc::new(hosting(Err("unused".into()), true)),
             tokens: AgentTokens::unconfigured(),
             protection_upgrade: Arc::default(),
+            message_dispatches: Arc::default(),
         };
         let agent = AppAgent {
             pubkey: key.pubkey().into(),
@@ -2196,6 +2268,7 @@ mod tests {
             hosting: Arc::new(hosting(Err("unused".into()), true)),
             tokens: f.tokens.clone(),
             protection_upgrade: Arc::default(),
+            message_dispatches: Arc::default(),
         };
         let import = |key: &Secret| {
             let key = Secret::parse(&key.hex(), key.pubkey()).unwrap();
@@ -2363,6 +2436,7 @@ mod tests {
             hosting: Arc::new(hosting(Err("unused".into()), true)),
             tokens: f.tokens.clone(),
             protection_upgrade: Arc::default(),
+            message_dispatches: Arc::default(),
         };
         let agents = host.agents().unwrap();
 
@@ -2416,6 +2490,7 @@ mod tests {
             hosting: Arc::new(hosting(Err("unused".into()), true)),
             tokens: f.tokens.clone(),
             protection_upgrade: Arc::default(),
+            message_dispatches: Arc::default(),
         };
         let import = || {
             let key = Secret::parse(&key.hex(), key.pubkey()).unwrap();
@@ -2542,6 +2617,10 @@ mod tests {
                 vec![vec!["h".into(), "example".into()]],
             )
             .unwrap();
+        let send = |relay: &AppAgent, admission: Admission, signed: Value, allowed| {
+            let request = agent_post_request(relay, &key, admission.header(), &signed).unwrap();
+            queued_post(request, signed, admission, async move { allowed })
+        };
         let stamp = tokens.stamp(&agent.pubkey, &agent.relay).unwrap();
         let receipt = serde_json::json!({"accepted": true, "event_id": signed["id"]}).to_string();
         let (origin, read) = answer_once("200 OK", receipt).await;
@@ -2551,7 +2630,7 @@ mod tests {
         };
         let admission = tokens.authorize(&agent, &key, stamp).await.unwrap();
         assert_eq!(
-            queued_post(&relay, &key, admission, signed.clone()).await,
+            send(&relay, admission, signed.clone(), true).await,
             "confirmed"
         );
         let request = read.await.unwrap();
@@ -2561,16 +2640,35 @@ mod tests {
         event.verify().unwrap();
         assert_eq!(event.pubkey.to_hex(), key.pubkey());
 
-        let (origin, read) = answer_once("200 OK", r#"{"accepted":true,"event_id":"wrong"}"#).await;
+        let (origin, read) = answer_once("429 Too Many Requests", "{}".into()).await;
+        let relay = AppAgent {
+            relay: origin,
+            ..agent.clone()
+        };
+        let admission = tokens.authorize(&agent, &key, stamp).await.unwrap();
+        assert_eq!(send(&relay, admission, signed.clone(), true).await, "retry");
+        read.await.unwrap();
+
+        let (origin, read) = answer_once("200 OK", "{}".into()).await;
         let relay = AppAgent {
             relay: origin,
             ..agent.clone()
         };
         let admission = tokens.authorize(&agent, &key, stamp).await.unwrap();
         assert_eq!(
-            queued_post(&relay, &key, admission, signed).await,
-            "unknown"
+            send(&relay, admission, signed.clone(), false).await,
+            "retry"
         );
+        assert!(!read.is_finished());
+        read.abort();
+
+        let (origin, read) = answer_once("200 OK", r#"{"accepted":true,"event_id":"wrong"}"#).await;
+        let relay = AppAgent {
+            relay: origin,
+            ..agent.clone()
+        };
+        let admission = tokens.authorize(&agent, &key, stamp).await.unwrap();
+        assert_eq!(send(&relay, admission, signed, true).await, "unknown");
         read.await.unwrap();
     }
 
@@ -2919,6 +3017,7 @@ mod tests {
             hosting: Arc::new(hosting(Err("unused".into()), true)),
             tokens: AgentTokens::unconfigured(),
             protection_upgrade: Arc::default(),
+            message_dispatches: Arc::default(),
         };
         let import = || {
             let prepared = AppAgents::adopt(

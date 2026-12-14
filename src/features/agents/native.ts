@@ -8,7 +8,7 @@ import type {
   ProtectionBinding,
   ProtectionDefaults,
 } from "../agent-protection/service";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { SessionScope } from "../agent-harness/session-scope";
 import {
   createEventVerifier,
@@ -216,7 +216,8 @@ export type AgentsNative = {
   postMessage?(
     member: Membership & { owner: string },
     event: RelayEvent,
-  ): Promise<"confirmed" | "refused" | "unknown">;
+    canDispatch: () => boolean,
+  ): Promise<"confirmed" | "refused" | "unknown" | "retry">;
   /** Checks and decrypts the owner's control frame to the agent, in the copy
    * of the app that runs it; refused anywhere else, and for anything but a
    * fresh, unseen `cancel_turn` from the agent's owner. */
@@ -366,11 +367,19 @@ export const nativeAgents = (): AgentsNative | undefined =>
               event,
             }),
           ),
-        postMessage: ({ pubkey, relay, owner }, signed) =>
-          invoke("app_agent_post_message", {
+        postMessage: ({ pubkey, relay, owner }, signed, canDispatch) => {
+          const onPrepared = new Channel<string>((id) => {
+            void invoke("app_agent_dispatch_message", {
+              id,
+              allowed: canDispatch(),
+            }).catch(() => {});
+          });
+          return invoke("app_agent_post_message", {
             identity: { pubkey, relay, owner },
             signed,
-          }),
+            onPrepared,
+          });
+        },
         decodeControl: ({ relay }, event) =>
           invoke("app_agent_control_decode", { relay, event }),
         answerControl: ({ pubkey, relay }, answer) =>

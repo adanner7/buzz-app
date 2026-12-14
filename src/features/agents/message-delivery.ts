@@ -54,7 +54,9 @@ export type MessageDeliveryRow = Readonly<{
   route: MessageRoute;
   text?: string;
   signed?: RelayEvent;
-  attempted?: true;
+  attempted?: boolean;
+  retries?: number;
+  retryAt?: number;
   receipt: AgentMessageReceipt;
 }>;
 
@@ -66,11 +68,19 @@ type DeliveryHost = Readonly<{
     admission?: true,
   ): LocalAccess;
   sign(operation: Operation, template: AgentEventTemplate): Promise<RelayEvent>;
+  confirmed(operation: Operation, event: RelayEvent): Promise<boolean>;
   post(
     operation: Operation,
     event: RelayEvent,
-  ): Promise<Exclude<PostStatus, "queued">>;
+    canDispatch: () => boolean,
+  ): Promise<Exclude<PostStatus, "queued"> | "retry">;
 }>;
+
+const pending = (
+  row: MessageDeliveryRow,
+  current?: MessageDeliveryRow,
+): current is MessageDeliveryRow =>
+  current?.pending === row.partition && current.digest === row.digest;
 
 const operationKey = (
   operation: Operation,
@@ -111,10 +121,9 @@ export class AgentMessageOutbox {
     eventId?: string,
   ) {
     return messageJournal().change(row.key, (current) => {
-      if (current?.receipt.status !== "queued" || current.digest !== row.digest)
-        return current;
+      if (!pending(row, current)) return current;
       const wakeStatus =
-        status === "refused" && row.route.wake
+        status !== "confirmed" && row.route.wake
           ? "dropped"
           : row.receipt.wakeStatus;
       return {
@@ -133,50 +142,96 @@ export class AgentMessageOutbox {
   }
 
   private async prepare(operation: Operation, row: MessageDeliveryRow) {
-    const signed =
-      row.signed ?? (await this.host.sign(operation, messageTemplate(row)));
+    if (row.signed) return row.signed;
+    const signed = await this.host.sign(operation, messageTemplate(row));
     const saved = await messageJournal().change(row.key, (current) => {
-      if (current?.receipt.status !== "queued" || current.digest !== row.digest)
-        return current;
-      return { ...current, signed, attempted: true };
+      if (!pending(row, current)) return current;
+      const { text: _, ...rest } = current;
+      return { ...rest, signed };
     });
     return saved?.signed?.id === signed.id ? signed : undefined;
   }
 
+  private defer(row: MessageDeliveryRow, uncertain?: boolean) {
+    return messageJournal().change(row.key, (current) => {
+      if (!pending(row, current)) return current;
+      const retries = Math.min((current.retries ?? 0) + 1, 7);
+      const delay = Math.min(5_000 * 2 ** (retries - 1), 300_000);
+      return {
+        ...current,
+        retries,
+        retryAt: Date.now() + delay,
+        attempted: uncertain ?? current.attempted ?? false,
+      };
+    });
+  }
+
   private pauseDelivery(
-    operation: Operation,
+    access: LocalAccess,
     row: MessageDeliveryRow,
     eventId = row.signed?.id,
   ) {
-    switch (this.host.access(operation, row.route)) {
+    switch (access) {
       case "denied":
-        return this.finish(row, row.attempted ? "unknown" : "refused", eventId);
+        return this.refuse(row, eventId);
       case "unknown":
-        return Promise.resolve();
+        return this.defer(row);
       case "allowed":
         return undefined;
     }
   }
 
-  private async deliver(row: MessageDeliveryRow) {
+  private refuse(row: MessageDeliveryRow, eventId?: string) {
+    // A new denial cannot settle an earlier attempt without a receipt.
+    return this.finish(row, row.attempted ? "unknown" : "refused", eventId);
+  }
+
+  private async deliver(row: MessageDeliveryRow, signal: AbortSignal) {
     const [partition, plugin, caller] = row.key;
     const operation = { partition, plugin, caller };
-    const paused = this.pauseDelivery(operation, row);
+    const access = (): LocalAccess =>
+      signal.aborted ? "unknown" : this.host.access(operation, row.route);
+    const paused = this.pauseDelivery(access(), row);
     if (paused) return paused;
     const signed = await this.prepare(operation, row);
-    if (!signed) return;
-    // The sign and journal write can outlive a roster or identity update.
-    const pausedAfterSign = this.pauseDelivery(operation, row, signed.id);
-    if (pausedAfterSign) return pausedAfterSign;
-    const status = await this.host
-      .post(operation, signed)
-      .catch(() => "unknown" as const);
-    // On replay a refusal cannot settle whether the previous attempt got in.
-    await this.finish(
-      row,
-      row.attempted && status === "refused" ? "unknown" : status,
-      signed.id,
+    if (!signed || signal.aborted) return;
+    const reconciled =
+      row.attempted && (await this.host.confirmed(operation, signed));
+    const pausedBeforeSend = this.pauseDelivery(access(), row, signed.id);
+    if (pausedBeforeSend) return pausedBeforeSend;
+    if (reconciled) return this.finish(row, "confirmed", signed.id);
+    return this.publish(operation, row, signed, access);
+  }
+
+  private async publish(
+    operation: Operation,
+    row: MessageDeliveryRow,
+    signed: RelayEvent,
+    access: () => LocalAccess,
+  ) {
+    // A restart after this write must reconcile even if the reply never arrived.
+    const saved = await messageJournal().change(row.key, (current) =>
+      pending(row, current)
+        ? {
+            ...current,
+            attempted: true,
+            receipt: { ...current.receipt, eventId: signed.id },
+          }
+        : current,
     );
+    if (!pending(row, saved)) return;
+    const guard = { denied: false };
+    const status = await this.host
+      .post(operation, signed, () => {
+        const current = access();
+        guard.denied = current === "denied";
+        return current === "allowed";
+      })
+      .catch(() => "unknown" as const);
+    if (guard.denied || status === "refused")
+      return this.refuse(row, signed.id);
+    if (status === "confirmed") return this.finish(row, status, signed.id);
+    return this.defer(row, status === "unknown" || !!row.attempted);
   }
 
   async queue(
@@ -202,6 +257,7 @@ export class AgentMessageOutbox {
         key,
         partition: operation.partition,
         pending: operation.partition,
+        retryAt: 0,
         route,
         text,
         digest,
@@ -280,16 +336,17 @@ export class AgentMessageOutbox {
         { ifAvailable: true },
         async (lock) => {
           if (!lock) return;
-          const rows = await messageJournal().pending(partition);
+          const rows = await messageJournal().due(partition, Date.now());
           for (const row of rows) {
             if (signal.aborted) break;
-            await this.deliver(row).catch((error: unknown) =>
+            await this.deliver(row, signal).catch(async (error: unknown) => {
               console.warn(
                 "Agent message delivery deferred",
                 row.receipt.operationId,
                 error,
-              ),
-            );
+              );
+              await this.defer(row);
+            });
           }
         },
       );

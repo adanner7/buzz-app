@@ -3062,12 +3062,25 @@ export class AgentsService extends Service implements Agents {
         throw new Error("The caller's signer is unavailable");
       return native.signMessage(sender.member, template);
     },
-    post: (operation, event) => {
+    confirmed: async (operation, event) => {
+      const sender = this.messageSender(operation);
+      if (!sender) return false;
+      const channel = event.tags.find(([name]) => name === "h")?.[1];
+      if (!channel) return false;
+      const events = await sender.binding.session
+        .readRemote(
+          [{ kinds: [9], ids: [event.id], "#h": [channel], limit: 1 }],
+          { priority: "background", signal: sender.binding.controller.signal },
+        )
+        .catch(() => []);
+      return events.some(({ id }) => id === event.id);
+    },
+    post: (operation, event, canDispatch) => {
       const sender = this.messageSender(operation);
       const native = this.native;
       if (!sender || !native?.postMessage)
         throw new Error("The caller's signer is unavailable");
-      return native.postMessage(sender.member, event);
+      return native.postMessage(sender.member, event, canDispatch);
     },
   });
 
