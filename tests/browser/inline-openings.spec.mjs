@@ -609,6 +609,10 @@ test.describe("Inline", () => {
       .getByRole("button")
       .first()
       .click();
+    // Move the pointer off the top-right slot where the thread root's own
+    // avatar mounts; otherwise its hover ProfilePeek can open over the
+    // pinned reply's View pinned messages button.
+    await page.mouse.move(0, 0);
     await expect(
       side(page).getByRole("tab", { selected: true }),
     ).toHaveAttribute("data-tab-value", /^thread:alpha:/);
