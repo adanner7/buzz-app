@@ -2530,7 +2530,10 @@ mod tests {
     async fn queued_post_replays_the_signed_message_and_requires_an_exact_receipt() {
         let tokens = AgentTokens::unconfigured();
         let key = Secret::generate().unwrap();
-        let agent = agent_at("wss://relay.example".into(), &key);
+        let mut agent = agent_at("wss://relay.example".into(), &key);
+        let auth = attestation(key.pubkey());
+        agent.owner = auth[1].clone();
+        agent.auth = serde_json::to_string(&auth).unwrap();
         let signed = agent
             .sign(
                 &key,
