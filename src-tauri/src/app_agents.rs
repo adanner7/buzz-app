@@ -1188,7 +1188,7 @@ pub(crate) async fn app_agent_post_message(
     Ok(queued_post(request, signed, evidence, async {
         state.message_dispatches.allow(page, on_prepared).await
             && event.created_at.as_secs().saturating_add(15 * 60)
-                >= nostr::Timestamp::now().as_secs()
+                >= nostr::types::Timestamp::now().as_secs()
     })
     .await)
 }
