@@ -14,20 +14,9 @@ import styles from "./Messages.module.css";
  * own sender. Such a preview is the group's next row, as a second message
  * from that sender would be. */
 export type MessageGroup = Readonly<{
-  /** The row's own avatar control, which opens its sender's profile. */
-  avatar: ReactNode;
-  /** The preview shows now, so the row stacks onto it. Returns its leave,
-   * which is given the control that had keyboard focus in the avatar the
-   * preview drew, if one had. A preview that stops or starts ending the
-   * group leaves and joins again. */
-  join(): (avatarFocus: Element | undefined) => void;
-  /** Whether that focus is still where the preview that left had it. The
-   * preview that draws the group's avatar next asks, and focuses its copy. */
-  takeAvatarFocus(): boolean;
-  /** The row draws its own avatar although the preview is joined: keyboard
-   * focus is on it, or in its profile preview. The group has one avatar, so
-   * the preview draws none until that focus leaves. */
-  holdsAvatar: boolean;
+  /** The preview shows now, so the row stacks onto it. Returns its leave
+   * callback. */
+  join(): () => void;
 }>;
 export const MessageGroupContext = createContext<MessageGroup | undefined>(
   undefined,
@@ -52,9 +41,9 @@ export function AgentResponsePreview({
   stackPrevious?: boolean;
   /** This preview is under a message of the sender it names, in a row that
    * offers its group. It continues that group: no byline, the spacing of a
-   * stacked message, and the group's avatar where bubbles end a group.
-   * While `live` the message stacks onto it; `leaving`, the message is whole
-   * again, with its avatar, and this keeps its spacing until it is gone. */
+   * stacked message, and no duplicate avatar (the group's avatar stays on its
+   * first row). While `live` the message stacks onto it; `leaving`, the
+   * message restores its own bottom spacing while this fades out. */
   continues?: "live" | "leaving" | undefined;
   /** Another preview continues the same group below this one. */
   stackNext?: boolean | undefined;
@@ -80,8 +69,7 @@ export function AgentResponsePreview({
   const join = continues === "live" ? group?.join : undefined;
   useLayoutEffect(() => {
     if (!join) return;
-    const leave = join();
-    return () => leave(undefined);
+    return join();
   }, [join]);
   const avatars: typeof participants = participants.length
     ? participants.slice(0, 3)

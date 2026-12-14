@@ -225,6 +225,29 @@
 :where(html:not([data-message-density="compact"])) .replyBranchPanel {
   --size-message-avatar: var(--size-control-sm);
 }
+/* Shared horizontal gap between an avatar and its message body/byline;
+   reused by gutter marks and relayed rows so every column aligns. */
+:is(
+  .feed,
+  .threadHistory,
+  .mediaReviewThread,
+  .message,
+  .relayedRow,
+  .relayedRun
+) {
+  --message-avatar-offset: var(--space-2);
+}
+:where(html[data-message-density="compact"])
+  :is(
+    .feed,
+    .threadHistory,
+    .mediaReviewThread,
+    .message,
+    .relayedRow,
+    .relayedRun
+  ) {
+  --message-avatar-offset: calc(var(--space-2) + var(--space-half));
+}
 .message {
   --message-side-space: calc(var(--size-message-avatar) + var(--space-2));
   width: min(100%, var(--timeline-measure));
@@ -282,12 +305,19 @@
   min-width: 0;
 }
 /* Long bubbles stop 32px before the opposite avatar's visible inner edge.
-   Avatars sit space-2 from their body, including the wider timeline gutter. */
+   Avatars sit --message-avatar-offset from their body, including the wider
+   timeline gutter. */
 .message:has(> .messageGutter) > .messageBody {
   /* The rem-based clearance grows with enlarged text; keep a readable floor. */
   max-width: max(
     60%,
-    calc(100% - 2 * var(--message-side-space) + var(--space-2) - var(--space-8))
+    calc(
+      100% -
+      2 *
+      var(--message-side-space) +
+      var(--message-avatar-offset) -
+      var(--space-8)
+    )
   );
 }
 .message[data-full-width] {
@@ -2405,6 +2435,11 @@ html[data-keyboard-navigation] .membership .membershipName:focus-visible {
   --reply-indent: var(--size-control);
   --reply-spine-offset: calc(var(--size-message-avatar) / 2);
 }
+/* Non-anchor fallback: Media Review comments carry bottom padding inside each
+   row, so place the fallback before the anchor rule below. */
+:where(.mediaReviewViewer .mediaReviewThread) .replyBranch {
+  --reply-spine-start: calc(100% - var(--space-2));
+}
 @supports (anchor-name: --reply-branch-avatar) and
   (anchor-scope: --reply-branch-avatar) {
   .replyBranch {
@@ -2618,16 +2653,10 @@ html[data-keyboard-navigation] .replyBranchCollapse:focus-visible {
     inline-size: auto;
   }
 }
-/* Stacked bubbles share the first one's avatar, so only that row hooks in.
-   Match the row's own marker, not rows nested inside an agents disclosure. */
-.replyBranchPanel
-  > ol
-  > .replyItem:has(
-    > .replyBranch
-      > .replyBranchMessage
-      > [data-message-id]
-      > [data-stack-previous]
-  )::before {
+/* Stacked continuations share the previous reply's avatar, so only the first
+   row in a group hooks in, and a sibling's spine stops once only continuations
+   follow. */
+.replyBranchPanel > ol > .replyItem[data-reply-continuation]::before {
   content: none;
 }
 .replyBranchPanel > ol > .replyItem:not(:last-child)::after {
@@ -2641,13 +2670,7 @@ html[data-keyboard-navigation] .replyBranchCollapse:focus-visible {
 .replyBranchPanel
   > ol
   > .replyItem:not(:last-child):not(
-    :has(
-      ~ .replyItem
-        > .replyBranch
-        > .replyBranchMessage
-        > [data-message-id]
-        > :not([data-stack-previous])
-    )
+    :has(~ .replyItem:not([data-reply-continuation]))
   )::after {
   content: none;
 }
@@ -3186,9 +3209,6 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
 }
 /* Nested comment branches share ThreadPanel's spine and hooks while keeping
    comment row spacing inside each list item so sibling spines connect cleanly. */
-:where(.mediaReviewViewer .mediaReviewThread) .replyBranch {
-  --reply-spine-start: calc(100% - var(--space-2));
-}
 .mediaReviewViewer .mediaReviewThread .replyItem {
   display: flow-root;
 }
@@ -3617,7 +3637,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
   user-select: none;
   position: absolute;
   top: 0;
-  right: calc(100% + var(--space-2));
+  right: calc(100% + var(--message-avatar-offset));
   display: flex;
 }
 .message:not([data-stack-previous])
@@ -3634,12 +3654,11 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
     calc(var(--text-message) * var(--text-message--line-height))
   );
   translate: 0 -50%;
-  right: calc(100% + var(--space-2) + var(--space-half));
 }
 .continuationTime {
   @apply text-caption;
   position: absolute;
-  inset-inline-end: calc(100% + var(--space-2) + var(--space-half));
+  inset-inline-end: calc(100% + var(--message-avatar-offset));
   inset-block-start: calc(
     (
       var(--text-message) *
@@ -3657,7 +3676,7 @@ html[data-keyboard-navigation] .rawDiff:focus-visible {
 }
 .message[data-viewer-message] .messageAvatar {
   right: auto;
-  left: calc(100% + var(--space-2));
+  left: calc(100% + var(--message-avatar-offset));
 }
 .messageBubble > :is(.text, .plainText) {
   margin: 0;
@@ -4774,10 +4793,9 @@ html[data-keyboard-navigation] .activityExpansion {
 .relayedRow,
 .relayedRun {
   --relayed-text-start: calc(var(--size-message-avatar) + var(--space-3));
-  --relayed-avatar-offset: var(--space-2);
   --relayed-avatar-center: calc(
     var(--relayed-text-start) -
-    var(--relayed-avatar-offset) -
+    var(--message-avatar-offset, var(--space-2)) -
     var(--size-message-avatar) /
     2
   );
@@ -4791,7 +4809,6 @@ html[data-keyboard-navigation] .activityExpansion {
 }
 :where(html[data-message-density="compact"]) :is(.relayedRow, .relayedRun) {
   --relayed-text-start: calc(var(--size-message-avatar) + var(--space-5));
-  --relayed-avatar-offset: calc(var(--space-2) + var(--space-half));
 }
 .relayedRunItems .relayedRow {
   padding-block: 0;

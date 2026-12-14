@@ -56,6 +56,7 @@ import {
   continuesMessageGroup,
   newestRow,
   latestConversationMessage,
+  liveAgentsStackWithPrevious,
   publicMessageNeighbor,
 } from "./message-grouping";
 import { calendarDay } from "../../shared/datetime";
@@ -2962,7 +2963,7 @@ function Timeline({
                     (row.id === lastPublicMessage?.id &&
                       row.audience !== "agents" &&
                       !row.membership &&
-                      row.authorId === liveAgents[0]) ||
+                      liveAgentsStackWithPrevious(liveAgents, row.authorId)) ||
                     (!!nextRow &&
                       !foldedActivity.has(nextRow.id) &&
                       continuesMessageGroup(row, nextRow))

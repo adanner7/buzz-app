@@ -398,8 +398,7 @@ function MessageRowContent({
 }: MessageContentProps) {
   const [avatarFocused, setAvatarFocused] = useState(false);
   // Work its author still runs, drawn under this row, is the next row of this
-  // row's group for as long as it shows, as a second message would be. The
-  // group's avatar is this row's, drawn where the group ends.
+  // row's group for as long as it shows, as a second message would be.
   const [continued, setContinued] = useState(0);
   const stackNext = stacksNext || continued > 0;
   const ownAvatar = useRef<HTMLDivElement>(null);
@@ -423,51 +422,14 @@ function MessageRowContent({
     window.addEventListener("focus", recheck);
     return () => window.removeEventListener("focus", recheck);
   }, [avatarFocused]);
-  // The control that had keyboard focus in the avatar on work that has left.
-  // The focus stays on the group's avatar, wherever that is drawn next.
-  const avatarFocusReturns = useRef<Element | undefined>(undefined);
-  // For the one commit that settles where. With no work left the avatar is
-  // this row's again, but a row stacked onto the next one draws none: it
-  // draws its own for that commit, and the focus holds it there from then on,
-  // as it holds an avatar that was focused when the next row arrived.
-  const [avatarReturns, setAvatarReturns] = useState(false);
   const joinGroup = useCallback(() => {
     setContinued((count) => count + 1);
-    return (avatarFocus: Element | undefined) => {
-      setContinued((count) => count - 1);
-      if (!avatarFocus) return;
-      avatarFocusReturns.current = avatarFocus;
-      setAvatarReturns(true);
-      // Where the avatar is drawn next settles in commits that end with this
-      // task. Past it, an avatar drawn under this row is not this one moving.
-      queueMicrotask(() => {
-        if (avatarFocusReturns.current === avatarFocus)
-          avatarFocusReturns.current = undefined;
-      });
-    };
+    return () => setContinued((count) => count - 1);
   }, []);
-  // An intervening move of the focus wins.
-  const takeAvatarFocus = useCallback(() => {
-    const from = avatarFocusReturns.current;
-    avatarFocusReturns.current = undefined;
-    const active = document.activeElement;
-    return !!from && (!active || active === document.body || active === from);
-  }, []);
-  useLayoutEffect(() => {
-    if (!avatarReturns) return;
-    // Work still joined draws the avatar, and takes the focus when it does.
-    if (!continued && takeAvatarFocus()) {
-      const own = ownAvatar.current?.querySelector("button");
-      own?.focus({ preventScroll: true });
-      // A window in the background reports no focus, so the hold does not
-      // wait for the event.
-      if (own && document.activeElement === own) {
-        ownAvatarFocus.current = own;
-        setAvatarFocused(true);
-      }
-    }
-    setAvatarReturns(false);
-  }, [avatarReturns, continued, takeAvatarFocus]);
+  const messageGroup = useMemo(
+    () => (anchorsWork ? { join: joinGroup } : undefined),
+    [anchorsWork, joinGroup],
+  );
   // Compact is a flat list: everyone's rows start at the left, with no own surface.
   const flat = useMessageDensity() === "compact";
   const pictureSize = useMessageAvatarSize();
@@ -1233,9 +1195,8 @@ function MessageRowContent({
       channelId={row.channelId}
       target={target}
       onOpen={openLink}
-      // Only this row's own copy holds its place for focus, which it takes
-      // where it is drawn; the copy that ends the group stays where it is
-      // drawn. Focus that leaves either releases the hold.
+      // Retain a focused avatar until focus leaves, even if regrouping flips
+      // stackPrevious on this row while the reader is interacting with it.
       onFocusChange={(focused) => {
         if (!focused) setAvatarFocused(false);
       }}
@@ -1638,18 +1599,7 @@ function MessageRowContent({
   // Work the message started, such as an agent's activity and its controls.
   const responseContent = () =>
     active && session && scope && extensions?.accessories ? (
-      <MessageGroupContext
-        value={
-          anchorsWork
-            ? {
-                avatar,
-                join: joinGroup,
-                takeAvatarFocus,
-                holdsAvatar: avatarFocused,
-              }
-            : undefined
-        }
-      >
+      <MessageGroupContext value={messageGroup}>
         <ComposerAccessories
           registry={extensions.accessories}
           placement="response"

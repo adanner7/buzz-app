@@ -948,6 +948,26 @@ it("groups an in-flow typing preview without repeating the preceding agent's byl
   ).toHaveAttribute("data-stack-previous", "true");
 });
 
+it("does not stack an in-flow typing preview when multiple agents are typing", () => {
+  const f = fixture();
+  f.update([
+    { pubkey: agent, channelId: "channel" },
+    { pubkey: other, channelId: "channel" },
+  ]);
+  const view = render(
+    <TypingIndicator
+      inFlow
+      previousAuthor={agent}
+      session={f.session}
+      channelId="channel"
+    />,
+  );
+  expect(
+    view.container.querySelector("[data-agent-response-preview]"),
+  ).not.toHaveAttribute("data-stack-previous");
+  expect(screen.getByText("Agent", { exact: true })).toBeVisible();
+});
+
 it("keeps an in-flow continuation's avatar as its name only in both densities", async () => {
   const f = fixture();
   f.update([{ pubkey: agent, channelId: "channel" }]);
