@@ -591,6 +591,15 @@ type Binding = {
    * check failed (and when), or the relay has none. */
   support?: "checking" | "unsupported" | Readonly<{ failed: number }>;
 };
+/** An agent's own connection on a host that connects each agent as itself,
+ * with what it keeps live for that agent's watches and Stop. */
+type OwnConnection = Pick<Binding, "attending" | "controlling"> & {
+  binding: AgentBinding;
+  session: RelaySession;
+  scope: string;
+  close: () => void;
+  stop: () => void;
+};
 /** A community the viewer has an agent in, and its session while live. */
 type Bound = {
   relay: RelayData;
@@ -8031,10 +8040,7 @@ export class AgentsService extends Service implements Agents {
   private readonly views = new WeakMap<Binding, Map<string, AgentBinding>>();
   /** The agents connected as themselves, once one is: then every agent runs
    * only on its own connection. */
-  private own?: Map<
-    AgentKey,
-    { binding: AgentBinding; close: () => void; stop: () => void }
-  >;
+  private own?: Map<AgentKey, OwnConnection>;
   /** The relay the agent's turns read: its own, or its community's. */
   private relayOf(agent: Pick<Member, "key" | "relay">) {
     if (this.own) return this.own.get(agent.key)?.binding.relay;
@@ -8091,10 +8097,14 @@ export class AgentsService extends Service implements Agents {
     );
     const close = () => {
       stopLive();
+      entry.attending?.stop();
+      entry.controlling?.stop();
       community.controller.abort();
     };
-    const entry = {
+    const entry: OwnConnection = {
       binding,
+      session: live.session,
+      scope: live.scope,
       close,
       stop: () => {
         if (own.get(agent.key) !== entry) return;
@@ -8494,7 +8504,10 @@ export class AgentsService extends Service implements Agents {
     // Its sync reads the community's agent records too.
     if (changed && entry.binding) {
       this.sync();
-      this.refreshCore(origin);
+      this.refreshCore(
+        (agent) =>
+          originOf(agent.relay) === origin && !this.own?.has(agent.key),
+      );
       void this.startConfig(origin, entry.binding);
     }
   }
@@ -8548,7 +8561,9 @@ export class AgentsService extends Service implements Agents {
     live: Pick<AgentBinding, "session" | "subscribeLive" | "subscribeRoster">,
     origin: string,
     connection: Connection,
-    heard = (agent: Agent) => originOf(agent.relay) === origin,
+    // A community session never runs an agent connected as itself.
+    heard = (agent: Agent) =>
+      originOf(agent.relay) === origin && !this.own?.has(agent.key),
   ) {
     const { session } = live;
     let connected = session.live.snapshot().status === "connected";
@@ -8567,7 +8582,7 @@ export class AgentsService extends Service implements Agents {
       }
       if (now && !connected) {
         this.sync();
-        this.refreshCore(origin);
+        this.refreshCore(heard);
         void this.moveTeams(origin, true);
       }
       connected = now;
@@ -8584,12 +8599,11 @@ export class AgentsService extends Service implements Agents {
     };
   }
 
-  /** Refreshes the cached `core` memory of each agent running in the
-   * community, which may have changed elsewhere while it was not connected. */
-  private refreshCore(origin: string) {
+  /** Refreshes the cached `core` memory of each running agent a connection
+   * hears, which may have changed elsewhere while it was not connected. */
+  private refreshCore(heard: (agent: Agent) => boolean) {
     for (const agent of this.state.running)
-      if (originOf(agent.relay) === origin)
-        void this.coreMemory.refresh(agent.key);
+      if (heard(agent)) void this.coreMemory.refresh(agent.key);
   }
 
   // Joins identities, records and the connections into the running and visible
@@ -8746,11 +8760,10 @@ export class AgentsService extends Service implements Agents {
    * the owner has not joined. A watch of "all" hears what the session already
    * listens to. A copy that does not hold an agent leaves its channels out. */
   private attend(running: readonly Agent[]) {
-    const wanted = new Map<Binding, Set<string>>();
-    for (const { binding } of this.bound.values())
-      if (binding) wanted.set(binding, new Set());
+    const wanted = new Map<Binding | OwnConnection, Set<string>>();
+    for (const target of this.hearing()) wanted.set(target, new Set());
     for (const agent of running) {
-      const channels = this.bindingOf(agent);
+      const channels = this.hearerOf(agent);
       const ids = channels && wanted.get(channels);
       if (!ids || !agent.attentionEnabled || !runnersOf(this).runs(agent.key))
         continue;
@@ -8771,16 +8784,30 @@ export class AgentsService extends Service implements Agents {
     }
   }
 
+  /** Each connection that hears agents' watched channels and control frames:
+   * the community sessions, and every agent's own connection. */
+  private hearing() {
+    const targets: (Binding | OwnConnection)[] = [];
+    for (const { binding } of this.bound.values())
+      if (binding) targets.push(binding);
+    for (const entry of this.own?.values() ?? []) targets.push(entry);
+    return targets;
+  }
+  /** The connection that hears `agent`'s watches and Stop: its own, on a
+   * host that connects it as itself, or else its community's. */
+  private hearerOf(agent: Agent) {
+    return this.own ? this.own.get(agent.key) : this.bindingOf(agent);
+  }
+
   /** Hears, in each community, the owner's control frames to the agents this
    * copy runs there, so Stop on the owner's other devices reaches their turns.
    * A copy that does not hold an agent leaves it out, and stays silent. */
   private control(running: readonly Agent[]) {
     const native = this.native;
-    const wanted = new Map<Binding, Map<string, Agent>>();
-    for (const { binding } of this.bound.values())
-      if (binding) wanted.set(binding, new Map());
+    const wanted = new Map<Binding | OwnConnection, Map<string, Agent>>();
+    for (const target of this.hearing()) wanted.set(target, new Map());
     for (const agent of running) {
-      const binding = this.bindingOf(agent);
+      const binding = this.hearerOf(agent);
       const agents = binding && wanted.get(binding);
       if (agents && runnersOf(this).runs(agent.key))
         agents.set(agent.pubkey, agent);

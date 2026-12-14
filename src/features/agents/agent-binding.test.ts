@@ -5,7 +5,15 @@ import type { AgentReads, MemoryListing } from "./reads";
 import { readyAgentReads } from "./reads";
 import { setup } from "./service-setup";
 import type { AgentsService } from "./service";
-import { bot, fakeRelay, sibling, viewer } from "./service-testing";
+import {
+  bot,
+  channel,
+  event,
+  fakeRelay,
+  plaza,
+  sibling,
+  viewer,
+} from "./service-testing";
 import { flatChannel, soloChat } from "./solo-chat";
 import type { RelayData } from "../relay/service";
 
@@ -33,7 +41,7 @@ function own(pubkey: string) {
   const fake = fakeRelay(origin);
   fake.signIn(pubkey);
   const { session, scope } = fake.relay.snapshot();
-  return { session, scope: scope ?? "", relay: fake.relay, origin };
+  return { session, scope: scope ?? "", relay: fake.relay, origin, fake };
 }
 
 it("shares the owner's community session between its agents on the desktop", async () => {
@@ -123,4 +131,101 @@ it("reads a session signed in as the agent itself", async () => {
   expect(
     flatChannel(solo, { ...agent, pubkey: sibling }, "chat"),
   ).toBeUndefined();
+});
+
+const mention = (id: string) => ({
+  events: [
+    event(id, {
+      pubkey: viewer,
+      tags: [
+        ["h", channel],
+        ["p", bot],
+      ],
+    }),
+  ],
+});
+
+it("starts an agent's turn only from its own connection once it has one", async () => {
+  const f = await setup({
+    identities: agents.slice(0, 1).map((a) => ({ ...a })),
+  });
+  await vi.waitFor(() => expect(f.service.snapshot().running).toHaveLength(1));
+  const mine = own(bot);
+  f.service.connectAgent({ key: bot, owner: viewer, pubkey: bot }, mine);
+  f.emit(mention("owner"));
+  mine.fake.emit(mention("mine"));
+  await vi.waitFor(() => expect(f.run).toHaveBeenCalledTimes(1));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(f.run).toHaveBeenCalledTimes(1);
+  const trigger = f.run.mock.calls[0]?.[0].trigger;
+  expect(
+    trigger?.type === "mention" && trigger.event.id.replace(/0+$/, ""),
+  ).toBe("mine");
+});
+
+it("keeps an agent's watched channels live on its own connection", async () => {
+  const f = await setup({
+    identities: agents.slice(0, 1).map((a) => ({ ...a })),
+  });
+  await vi.waitFor(() => expect(f.service.snapshot().running).toHaveLength(1));
+  const mine = own(bot);
+  f.service.connectAgent({ key: bot, owner: viewer, pubkey: bot }, mine);
+  await f.service.save(bot, {
+    attentionEnabled: true,
+    attention: {
+      "watch/plaza": {
+        type: "event",
+        interest_id: "default",
+        enabled: true,
+        since: 1,
+        channels: [plaza],
+        kinds: [9],
+      },
+    },
+  });
+  await vi.waitFor(() =>
+    expect([...mine.fake.attended].flat()).toContain(plaza),
+  );
+  expect([...f.attended].flat()).not.toContain(plaza);
+});
+
+it("refreshes only the reconnecting agent's memory on its own connection", async () => {
+  const { service } = await setup({
+    identities: agents.map((a) => ({ ...a })),
+  });
+  await vi.waitFor(() => expect(service.snapshot().running).toHaveLength(2));
+  const mine = own(bot);
+  const theirs = own(sibling);
+  const memory = vi.fn(async () => listing("mine"));
+  const other = vi.fn(async () => listing("theirs"));
+  service.connectAgent(
+    { key: bot, owner: viewer, pubkey: bot },
+    { ...mine, memoryListing: memory },
+  );
+  service.connectAgent(
+    { key: sibling, owner: viewer, pubkey: sibling },
+    { ...theirs, memoryListing: other },
+  );
+  await expect(service.core(bot)).resolves.toBe("mine");
+  await expect(service.core(sibling)).resolves.toBe("theirs");
+  const mineBefore = memory.mock.calls.length;
+  const otherBefore = other.mock.calls.length;
+  mine.fake.recover();
+  await vi.waitFor(() =>
+    expect(memory.mock.calls.length).toBeGreaterThan(mineBefore),
+  );
+  expect(other.mock.calls.length).toBe(otherBefore);
+});
+
+it("says the owner can read a channel only through the owner's session", async () => {
+  const { service } = await setup({
+    identities: agents.slice(0, 1).map((a) => ({ ...a })),
+  });
+  await vi.waitFor(() => expect(service.snapshot().running).toHaveLength(1));
+  expect(service.conversationReads(bot)?.ownerReadable(channel)).toBe(true);
+  const mine = own(bot);
+  service.connectAgent({ key: bot, owner: viewer, pubkey: bot }, mine);
+  const reads = service.conversationReads(bot);
+  expect(reads?.channelLabel(channel)).toBeDefined();
+  expect(reads?.ownerReadable(channel)).toBe(false);
 });

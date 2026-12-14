@@ -163,9 +163,12 @@ export function ownerReads(
         }
       );
     },
+    // Only the owner's session tells what the owner can read; the agent's own
+    // lists channels the owner may not be in.
     ownerReadable: (id: string) =>
-      !!listedChannel(session.channels.list().channels, id) ||
-      !!session.channels.get?.(id),
+      snapshot.viewer !== pubkey &&
+      (!!listedChannel(session.channels.list().channels, id) ||
+        !!session.channels.get?.(id)),
     subscribeChannels: (listener: () => void) =>
       session.channels.subscribeList(listener),
     workflowAuthority: () => session.workflowAuthority,
