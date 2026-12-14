@@ -116,6 +116,47 @@ it.each([
   ).toBeVisible();
 });
 
+it("corrects a burst of row changes with one geometry pass before the next paint", async () => {
+  const adjustScrollAnchor = vi.fn();
+  render(
+    <SidebarUnread adjustScrollAnchor={adjustScrollAnchor}>
+      {[120, 140, 160, 240].map((top) => (
+        <button key={top} type="button" data-variant="row" data-top={top}>
+          {top}
+        </button>
+      ))}
+    </SidebarUnread>,
+  );
+  const sidebar = screen.getByRole("navigation");
+  let scrollTopReads = 0;
+  Object.defineProperty(sidebar, "scrollTop", {
+    configurable: true,
+    get: () => {
+      scrollTopReads++;
+      return 100;
+    },
+  });
+  fireEvent.scroll(sidebar);
+  await measure();
+  scrollTopReads = 0;
+
+  // Each finished row animation is its own observer delivery.
+  const rows = screen.getAllByRole("button");
+  for (let step = 1; step <= 5; step++) {
+    await act(async () => {
+      for (const row of rows) {
+        row.dataset.top = String(Number(row.dataset.top) + 4);
+        row.style.zIndex = String(step);
+      }
+    });
+  }
+  expect(scrollTopReads).toBe(0);
+  await measure();
+  // One read to compare, one to sample the corrected rows.
+  expect(scrollTopReads).toBe(2);
+  expect(adjustScrollAnchor.mock.calls).toEqual([[120]]);
+});
+
 it("reveals the heading for an unread chat in a closed Solo workspace", async () => {
   const captureScrollAnchor = { current: vi.fn() };
   function Workspace() {
