@@ -728,6 +728,7 @@ function OwnedThreadPanel({
       unreadRequest={unreadRequest}
       requireReadyRoot={requireReadyRoot}
       subthreadId={subthreadId}
+      threadRootId={threadRootId}
       onDraftSaved={onDraftSaved}
       onSend={onSend}
       onResolvedRoot={onResolvedRoot}
@@ -770,6 +771,7 @@ function ThreadMessages({
   unreadRequest,
   requireReadyRoot,
   subthreadId,
+  threadRootId,
   onDraftSaved,
   onSend,
   selectionFailure,
@@ -779,6 +781,7 @@ function ThreadMessages({
   intro?: ReactNode;
   trailing?: ThreadPanelProps["trailing"];
   subthreadId?: string | undefined;
+  threadRootId?: ThreadPanelProps["threadRootId"];
   onResolvedRoot?: ThreadPanelProps["onResolvedRoot"];
   /** A route to this reader is on its way: until it lands, a reader not yet
    * shown stays hidden and unread rather than showing a place the route
@@ -1874,7 +1877,8 @@ function ThreadMessages({
   // open over this thread's view, as a row's do.
   const viewRoot = composerView?.rootId;
   const inView = !!composerView;
-  const threadRoot = snapshot.root?.id ?? messageId;
+  const knownRoot = snapshot.root?.id ?? openedRoot(navigation, threadRootId);
+  const threadRoot = knownRoot ?? messageId;
   const openViewLink = useCallback(
     (url: string) =>
       onOpenLink(url, {
@@ -1882,6 +1886,23 @@ function ThreadMessages({
         ...(inView && { view: { rootId: viewRoot } }),
       }),
     [onOpenLink, threadRoot, inView, viewRoot],
+  );
+  // A trailing card can be clicked while a reply-targeted thread is still
+  // loading or after its lookup fails: bind panels to the known thread root,
+  // never to an unresolved reply ID.
+  const openTrailingLink = useCallback(
+    (url: string) =>
+      knownRoot
+        ? onOpenLink(url, {
+            rootId: knownRoot,
+            ...(inView && { view: { rootId: viewRoot } }),
+          })
+        : false,
+    [onOpenLink, knownRoot, inView, viewRoot],
+  );
+  const canOpenTrailingLink = useCallback(
+    (target: string) => !!knownRoot && (canOpenLink?.(target) ?? false),
+    [knownRoot, canOpenLink],
   );
   const openRootMedia = useCallback(
     (
@@ -3306,7 +3327,10 @@ function ThreadMessages({
         {/* After the history, so keyboard order follows the card's place
             between the history and the composer. */}
         {sheet && (
-          <TargetOpenerProvider canOpen={canOpenLink} open={openViewLink}>
+          <TargetOpenerProvider
+            canOpen={canOpenTrailingLink}
+            open={openTrailingLink}
+          >
             {sheet}
           </TargetOpenerProvider>
         )}

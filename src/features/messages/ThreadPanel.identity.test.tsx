@@ -12,6 +12,7 @@ import { StrictMode } from "react";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import type { ChannelMessage } from "../relay/contracts";
 import { createRelaySession } from "../relay/session";
+import { matchesEvent } from "../relay/projection";
 import type { LiveCallbacks } from "../relay/live";
 import {
   flush,
@@ -256,26 +257,41 @@ it("keeps a standalone activity root subscribed to its request through completio
   }
 });
 
-it("opens matching PluginMarkdown links from a thread's trailing slot with the thread root and opens desktop modified clicks in the browser", async () => {
+it("opens matching PluginMarkdown links from a thread's trailing slot with the thread root while loading and after resolving, and opens desktop modified clicks in the browser", async () => {
   const viewer = keypair();
+  const relay = keypair();
   const author = keypair();
   const root = message(author, "a", "Thread root", 1);
+  const reply = message(author, "a", "Thread reply", 2, [
+    ["e", root.id, "", "root"],
+    ["e", root.id, "", "reply"],
+  ]);
   const scope = `https://community.example:${viewer.pubkey}`;
-  const wire = scriptedTransport(viewer.pubkey, keypair().pubkey, { scope });
-  let traffic!: LiveCallbacks;
+  const wire = scriptedTransport(viewer.pubkey, relay.pubkey, { scope });
+  let releaseRead!: () => void;
+  const heldRead = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
   const owner = createRelaySession({
     ...wire.transport,
-    subscribe(callbacks) {
-      traffic = callbacks;
+    subscribe() {
       return { update() {}, retry() {}, dispose() {} };
     },
-    query(filters, signal) {
-      return filters[0]?.kinds?.includes(30315)
-        ? Promise.resolve([])
-        : wire.transport.query(filters, signal);
+    async query(filters) {
+      if (filters[0]?.kinds?.includes(30315)) return [];
+      await heldRead;
+      const [window] = filters;
+      if (window?.thread_window)
+        return threadWindowPage(
+          { relay, scope, viewer: viewer.pubkey },
+          window,
+          [root, reply],
+        );
+      return [root, reply].filter((event) =>
+        filters.some((filter) => matchesEvent(event, filter)),
+      );
     },
   });
-  traffic.receive([root]);
   const ctx = new Context();
   const runtime = new PluginRuntime(ctx, async () => ({
     apply(pluginCtx: Context) {
@@ -317,38 +333,41 @@ it("opens matching PluginMarkdown links from a thread's trailing slot with the t
       open: async () => ({ status: "opened" as const }),
     } as unknown as ConversationHostServices["navigation"],
   };
+  const renderPanel = (threadRootId?: string) => (
+    <ConversationHost
+      host={host}
+      session={owner.session}
+      scope={scope}
+      channelId="a"
+      channelName="A"
+      threadId={root.id}
+    >
+      {({ onOpenLink, canOpenLink }) => (
+        <ThreadPanel
+          session={owner.session}
+          scope={scope}
+          channelName="A"
+          channelId="a"
+          messageId={reply.id}
+          threadRootId={threadRootId}
+          close={() => {}}
+          onOpenLink={onOpenLink}
+          canOpenLink={canOpenLink}
+          trailing={{
+            restHeight: 124,
+            content: () => (
+              <PluginMarkdown content="[Doc](https://example.org/docs/spec) [Other](https://example.org/docs/other)" />
+            ),
+          }}
+        />
+      )}
+    </ConversationHost>
+  );
   try {
-    render(
-      <ConversationHost
-        host={host}
-        session={owner.session}
-        scope={scope}
-        channelId="a"
-        channelName="A"
-        threadId={root.id}
-      >
-        {({ onOpenLink, canOpenLink }) => (
-          <ThreadPanel
-            session={owner.session}
-            scope={scope}
-            channelName="A"
-            channelId="a"
-            messageId={root.id}
-            close={() => {}}
-            onOpenLink={onOpenLink}
-            canOpenLink={canOpenLink}
-            trailing={{
-              restHeight: 124,
-              content: () => (
-                <PluginMarkdown content="[Doc](https://example.org/docs/spec) [Other](https://example.org/docs/other)" />
-              ),
-            }}
-          />
-        )}
-      </ConversationHost>,
-    );
-    const link = await screen.findByRole("link", { name: "Doc" });
-    fireEvent.click(link);
+    // Reply-targeted thread with known threadRootId while the thread read is still pending:
+    // the panel opens with the thread root, never the reply ID.
+    const view = render(renderPanel(root.id));
+    fireEvent.click(await screen.findByRole("link", { name: "Doc" }));
     expect(
       await screen.findByText(
         `Doc panel: https://example.org/docs/spec (root ${root.id})`,
@@ -359,6 +378,7 @@ it("opens matching PluginMarkdown links from a thread's trailing slot with the t
     ).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
+    // Desktop primary-modified click opens in browser without opening the panel.
     const modified = new MouseEvent("click", {
       bubbles: true,
       cancelable: true,
@@ -378,7 +398,26 @@ it("opens matching PluginMarkdown links from a thread's trailing slot with the t
         undefined,
       ],
     ]);
+
+    // Without a known threadRootId while the thread read is pending, do not bind
+    // a panel to the reply ID; once the read resolves, open with the resolved root.
+    view.unmount();
+    render(renderPanel(undefined));
+    const docLink = await screen.findByRole("link", { name: "Doc" });
+    window.addEventListener("click", (e) => e.preventDefault(), { once: true });
+    fireEvent.click(docLink);
+    expect(screen.queryByText(/Doc panel:/)).not.toBeInTheDocument();
+
+    releaseRead();
+    expect(await screen.findByText("Thread root")).toBeVisible();
+    fireEvent.click(screen.getByRole("link", { name: "Doc" }));
+    expect(
+      await screen.findByText(
+        `Doc panel: https://example.org/docs/spec (root ${root.id})`,
+      ),
+    ).toBeVisible();
   } finally {
+    releaseRead();
     cleanup();
     vi.stubGlobal("isTauri", undefined);
     vi.stubGlobal("__TAURI_INTERNALS__", undefined);
