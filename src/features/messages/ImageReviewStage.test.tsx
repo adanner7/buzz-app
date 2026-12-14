@@ -1078,7 +1078,16 @@ it("hides Copy when the host does not provide image clipboard access", () => {
   ).not.toBeInTheDocument();
 });
 
-function stubVariants(sizes: Record<string, [number, number]>) {
+function stubVariants(
+  sizes: Record<string, [number, number]>,
+  {
+    dimensions = { width: 4000, height: 3200 },
+    onImageError = () => {},
+  }: {
+    dimensions?: { width: number; height: number };
+    onImageError?: (source: string) => void;
+  } = {},
+) {
   const reads: string[] = [];
   vi.stubGlobal(
     "Image",
@@ -1118,7 +1127,7 @@ function stubVariants(sizes: Record<string, [number, number]>) {
       attachments={[first, next].map((url) => ({
         url,
         kind: "image",
-        dimensions: { width: 4000, height: 3200 },
+        dimensions,
       }))}
       selectedUrl={selectedUrl}
       media={(url, size) =>
@@ -1126,6 +1135,7 @@ function stubVariants(sizes: Record<string, [number, number]>) {
       }
       select={() => {}}
       onOpenLink={() => false}
+      onImageError={onImageError}
     />
   );
   const { rerender } = render(gallery(first));
@@ -1190,6 +1200,91 @@ it("goes back to the variant it showed when the original fails to load", async (
   await act(async () => {});
   expect(shown()).toBe("medium");
   expect(reads).toEqual([]);
+});
+
+it("tries the original once when the medium fails to load, then reports it", () => {
+  vi.stubGlobal("devicePixelRatio", 1);
+  const onImageError = vi.fn();
+  const { image, shown } = stubVariants({}, { onImageError });
+  fireEvent.error(image);
+  expect(shown()).toBe("original");
+  expect(onImageError).not.toHaveBeenCalled();
+  fireEvent.error(image);
+  expect(shown()).toBe("original");
+  expect(onImageError).toHaveBeenCalledOnce();
+});
+
+it("reports the image when the original and the variant it replaced both fail", async () => {
+  vi.stubGlobal("devicePixelRatio", 1);
+  const onImageError = vi.fn();
+  const { image, shown } = stubVariants({}, { onImageError });
+  press(image, { x: 500, y: 400 });
+  await waitFor(() => expect(shown()).toBe("original"));
+  fireEvent.error(image);
+  expect(shown()).toBe("medium");
+  fireEvent.error(image);
+  expect(shown()).toBe("medium");
+  expect(onImageError).toHaveBeenCalledOnce();
+});
+
+it("zooms by the original's measured pixels once it is drawn, not the sender's size", async () => {
+  vi.stubGlobal("devicePixelRatio", 1);
+  const { image, shown } = stubVariants(
+    { medium: [1280, 640], original: [3200, 1600] },
+    { dimensions: { width: 320, height: 160 } },
+  );
+  fireEvent.load(image);
+  press(image, { x: 500, y: 400 });
+  await waitFor(() => expect(shown()).toBe("original"));
+  fireEvent.load(image);
+  press(image, { x: 500, y: 400 });
+  press(image, { x: 500, y: 400 });
+  // The original fits at 1000 / 3200 of its pixels.
+  expect(percent()).toBe("320%");
+});
+
+it("bounds the zoom a sender's oversized dimensions ask for", () => {
+  vi.stubGlobal("devicePixelRatio", 1);
+  const { image } = stubVariants(
+    { medium: [1280, 1024] },
+    { dimensions: { width: 1_280_000, height: 1_024_000 } },
+  );
+  fireEvent.load(image);
+  press(image, { x: 500, y: 400 });
+  expect(percent()).toBe("3200%");
+});
+
+it("ignores a step up that finishes loading after browsing away", async () => {
+  vi.stubGlobal("devicePixelRatio", 2);
+  const { image, shown, showNext } = stubVariants({
+    medium: [1280, 1024],
+    large: [2560, 2048],
+  });
+  const decodes = new Map<string, () => void>();
+  vi.stubGlobal(
+    "Image",
+    class {
+      decoding = "";
+      referrerPolicy = "";
+      src = "";
+      decode() {
+        return new Promise<void>((resolve) => decodes.set(this.src, resolve));
+      }
+    },
+  );
+  const settle = (name: string) =>
+    act(async () => {
+      for (const [url, resolve] of decodes) if (url.includes(name)) resolve();
+    });
+  fireEvent.load(image);
+  await act(async () => {});
+  showNext();
+  fireEvent.load(screen.getByRole("img"));
+  await act(async () => {});
+  await settle("photo.png");
+  expect(shown()).toBe("medium");
+  await settle("next.png");
+  expect(shown()).toBe("large");
 });
 
 it("opens the next image on its medium after browsing away while zoomed", async () => {

@@ -35,6 +35,8 @@ async function fullImage(
   if (!source || new URL(source, document.baseURI).href === image.src)
     return image;
   const full = new Image();
+  full.referrerPolicy = "no-referrer";
+  full.crossOrigin = "anonymous";
   full.src = source;
   await full.decode();
   return full;

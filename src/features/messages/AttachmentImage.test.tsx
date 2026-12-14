@@ -289,3 +289,17 @@ it("draws the timeline copy while its link keeps the full image", () => {
   );
   expect(view.container.querySelector("a")).toHaveAttribute("href", source);
 });
+
+it("draws the full image when the timeline copy fails to load", () => {
+  const view = render(
+    <AttachmentImage
+      session={session()}
+      attachment={{ url: source, kind: "image" }}
+      source={source}
+      preview="https://image.test/one.medium.webp"
+    />,
+  );
+  const image = () => view.container.querySelector("img");
+  fireEvent.error(image() as HTMLImageElement);
+  expect(image()).toHaveAttribute("src", source);
+});

@@ -14,9 +14,12 @@ type Gesture = Event & { scale: number; clientX: number; clientY: number };
 const initial: Viewport = { zoom: 1, offset: { x: 0, y: 0 } };
 export const MIN_ZOOM = 0.5;
 const BASE_MAX_ZOOM = 4;
+// Bounds the zoom a wrong sender-supplied size can ask for before the
+// original arrives to correct it.
+const MAX_ZOOM = 32;
 // Large images may reach 200% of their intrinsic pixels, past the base limit.
 const maxZoomFor = (fit: number | undefined) =>
-  fit ? Math.max(BASE_MAX_ZOOM, 2 / fit) : BASE_MAX_ZOOM;
+  fit ? Math.min(MAX_ZOOM, Math.max(BASE_MAX_ZOOM, 2 / fit)) : BASE_MAX_ZOOM;
 const clamp = (value: number, limit: number) =>
   Math.max(-limit, Math.min(limit, value));
 
@@ -79,8 +82,9 @@ export function useImageViewport(
   // the same shape is on stage, so zoom limits don't move when it arrives.
   const fitScale = useCallback(() => {
     const fit = fitted();
-    return fit && fit * scaleToOriginal(drawnSize(), intrinsic);
-  }, [fitted, drawnSize, intrinsic]);
+    const original = claimedSize(image.current, source, intrinsic);
+    return fit && fit * scaleToOriginal(drawnSize(), original);
+  }, [fitted, drawnSize, image, source, intrinsic]);
   const limits = useCallback(
     (zoom: number) => {
       const bounds = stage.current?.getBoundingClientRect();
@@ -217,6 +221,19 @@ export function useImageViewport(
     };
   }, [stage, source, stagePoint, zoomTo, panTo, constrain]);
   return { ...viewport, maxZoom, zoomTo, toggleZoomAt, panTo, constrain };
+}
+
+/** The sender's size for the original, which counts only while a copy is
+ * drawn: once the original itself is drawn, its measured pixels win. */
+function claimedSize(
+  element: HTMLImageElement | null,
+  source: string | undefined,
+  intrinsic: Size | undefined,
+): Size | undefined {
+  if (!source || !element?.naturalWidth) return intrinsic;
+  return element.src === new URL(source, document.baseURI).href
+    ? undefined
+    : intrinsic;
 }
 
 /** How many of the original's pixels each pixel of the drawn file covers,

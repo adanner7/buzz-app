@@ -86,6 +86,9 @@ export function AttachmentImage({
     },
     [source, session],
   );
+  // A timeline copy that fails to load falls back to the original.
+  const [failedPreview, setFailedPreview] = useState<string>();
+  const pixels = preview && preview !== failedPreview ? preview : source;
   const decodedDimensions =
     decoded.source === source && decoded.session === session
       ? decoded.dimensions
@@ -177,9 +180,14 @@ export function AttachmentImage({
           <span className={styles.attachmentImagePixels}>
             {source && (
               <ImagePixels
-                key={JSON.stringify([preview ?? source, attachment.blurhash])}
+                key={JSON.stringify([pixels, attachment.blurhash])}
                 session={session}
-                source={preview ?? source}
+                source={pixels ?? source}
+                onFailed={
+                  pixels === source
+                    ? undefined
+                    : () => setFailedPreview(preview)
+                }
                 thumbnail={thumbnail}
                 blurhash={attachment.blurhash}
                 onDecoded={onDecoded}
@@ -232,12 +240,14 @@ function ImagePixels({
   thumbnail,
   blurhash,
   onDecoded,
+  onFailed,
 }: {
   session: RelaySession | undefined;
   source: string;
   thumbnail: string | undefined;
   blurhash: string | undefined;
   onDecoded: (dimensions: NonNullable<Attachment["dimensions"]>) => void;
+  onFailed?: (() => void) | undefined;
 }) {
   const image = useRef<HTMLImageElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -348,6 +358,7 @@ function ImagePixels({
         alt=""
         loading="lazy"
         style={{ visibility: ready ? "visible" : "hidden" }}
+        onError={onFailed}
       />
       {/* After the original, so preview queries still find the original first.
           A blurhash already covers the wait, so the thumbnail would only add

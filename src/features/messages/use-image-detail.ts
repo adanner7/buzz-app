@@ -21,7 +21,8 @@ type Detail = {
   complete: boolean;
   /** The level to return to if the original fails to load on stage. */
   fallback?: number;
-  /** The original failed to load, so the stage keeps the file it has. */
+  /** The original failed to load, so the stage keeps the file it has, or
+   * reports the image unavailable when there is none. */
   failed: boolean;
   /** The zoom still belongs to the previous image: the viewport resets it
    * to fit only after the render that changes the image. */
@@ -73,9 +74,15 @@ export function useImageDetail(
     );
   }, [image, stage, key, last]);
   // Called when the file on stage fails to load. Returns whether the stage
-  // went back to the file it showed before the original.
+  // has another file to try: a variant tries the original once, and the
+  // original goes back to the variant it replaced.
   const fail = useCallback(() => {
-    if (current.shown !== last || current.fallback === undefined) return false;
+    if (current.failed) return false;
+    if (current.shown < last) {
+      setDetail({ ...current, shown: last, upscaled: false });
+      return true;
+    }
+    if (current.fallback === undefined) return false;
     setDetail({ ...current, shown: current.fallback, failed: true });
     return true;
   }, [current, last]);
@@ -113,6 +120,7 @@ function usePreload(url: string | undefined, loaded: () => void) {
     let active = true;
     const loading = new Image();
     loading.decoding = "async";
+    loading.referrerPolicy = "no-referrer";
     loading.src = url;
     loading.decode().then(
       () => active && callback.current(),
