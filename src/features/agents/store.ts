@@ -33,8 +33,11 @@ export type AgentStore = Readonly<{
   read(key: string): Promise<string | null>;
   /** Reads saved entries under a prefix without changing this program's copy. */
   scan(prefix: string): Promise<Record<string, string>>;
-  /** Saves `value` under `key`; null removes the key. */
-  set(key: string, value: string | null): Promise<void>;
+  /** Saves `value` under `key`; null removes the key. With `until`, once
+   * this program's earlier writes are done the key is read as saved, and the
+   * write is dropped, rejecting with `StaleWrite`, unless `until` holds for
+   * what was read. */
+  set(key: string, value: string | null, until?: SaveCondition): Promise<void>;
   /** Saves `value` only if no program saved a value under `key`. Resolves
    * with the value then kept: `value`, or what another program saved first. */
   add(key: string, value: string): Promise<string>;
@@ -42,6 +45,16 @@ export type AgentStore = Readonly<{
    * unseen, as localStorage does from another window. */
   revision?(): number;
 }>;
+
+/** Whether a write still applies to what its key holds as saved now. */
+export type SaveCondition = (saved: string | null) => boolean;
+/** A write dropped because what it was for no longer held when it reached
+ * storage. */
+export class StaleWrite extends Error {
+  constructor() {
+    super("The write was dropped as it no longer applies");
+  }
+}
 
 /** A reader that keeps `compute`'s result for each key while `store` is
  * unchanged. A store without a revision is read on every call. `compute`
@@ -80,7 +93,8 @@ export function localStore(
             return value === null ? [] : [[key, value]];
           }),
       ),
-    set: async (key: string, value: string | null) => {
+    set: async (key: string, value: string | null, until?: SaveCondition) => {
+      if (until && !until(storage.getItem(key))) throw new StaleWrite();
       if (value === null) storage.removeItem(key);
       else storage.setItem(key, value);
     },
@@ -551,10 +565,14 @@ function skippedValue(
 }
 
 /** Saves one record, when it changed. */
-export async function writeRecord(storage: AgentStore, record: AgentRecord) {
+export async function writeRecord(
+  storage: AgentStore,
+  record: AgentRecord,
+  until?: SaveCondition,
+) {
   const text = recordText(record);
   const key = recordKey(record.pubkey);
-  if (storage.get(key) !== text) await storage.set(key, text);
+  if (storage.get(key) !== text) await storage.set(key, text, until);
 }
 
 /** Replaces or deletes (`value: null`) one attention object, after validating it
@@ -638,18 +656,23 @@ export async function savedTimerMoved(
   key: AgentKey,
   slug: string,
   seen: TimerState,
-): Promise<
+) {
+  return timerMoved(await storage.read(recordKey(key)), key, slug, seen);
+}
+/** As `savedTimerMoved`, in the record saved as `text`. */
+export function timerMoved(
+  text: string | null,
+  key: AgentKey,
+  slug: string,
+  seen: TimerState,
+):
   | {
       object: AttentionObject | undefined;
       interest: AttentionObject | undefined;
       state: TimerState | undefined;
     }
-  | undefined
-> {
-  const record = readRecord(
-    key,
-    parsed(await storage.read(recordKey(key))) as AgentRecord | undefined,
-  );
+  | undefined {
+  const record = readRecord(key, parsed(text) as AgentRecord | undefined);
   if (!record) return undefined;
   const timer = record.attention[slug]?.value;
   const interest =

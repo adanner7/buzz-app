@@ -252,6 +252,8 @@ import {
   recordKey,
   sameTimerState,
   savedTimerMoved,
+  type SaveCondition,
+  timerMoved,
   recordText,
   readTeams,
   readUnfinished,
@@ -1415,22 +1417,29 @@ export class AgentsService extends Service implements Agents {
         if (!member) throw new Error("No such agent on this device");
         return this.recordOf(member);
       },
-      change: async (key, apply, checked, revision) => {
-        const record = await this.change(
+      change: (key, apply, checked, revision) =>
+        this.agentChange(key, apply, checked, revision),
+      changeTimer: (key, slug, apply, current) => {
+        // The timer as this copy has it when the change applies, which its
+        // own earlier writes saved.
+        let seen: TimerState | undefined;
+        return this.agentChange(
           key,
-          () => {
-            const member = this.liveMember(key);
-            if (!member) throw new Error("No such agent on this device");
-            // In turn, so this is the newest saved record.
-            return apply(this.recordOf(member));
+          (record) => {
+            const timer = record.attention[slug]?.value;
+            seen =
+              record.timers?.[slug] ??
+              (timer?.type === "timer"
+                ? { armedAt: timer.armed_at, used: 0, nextDue: 0 }
+                : undefined);
+            return apply(record);
           },
           undefined,
-          "agent",
-          checked,
-          revision,
+          undefined,
+          // Recheck that this copy still holds it last, just before saving.
+          (saved) =>
+            (!seen || !timerMoved(saved, key, slug, seen)) && current(),
         );
-        if (!record) throw new Error("No such agent on this device");
-        return record;
       },
       changing: (key) => this.changing.has(key),
       adoptSavedTimer: (key, slug, seen) =>
@@ -7354,6 +7363,7 @@ export class AgentsService extends Service implements Agents {
     writer?: "agent" | "owner",
     checked?: boolean,
     revision?: Revision,
+    until?: SaveCondition,
   ): Promise<AgentRecord | null> {
     // An unreadable record is removed only at the revision shown when the
     // change was asked for, never at one that replaced it since, even while
@@ -7457,7 +7467,7 @@ export class AgentsService extends Service implements Agents {
             }, WRITTEN_MS);
           }
         }
-        await this.commit(key, base, next);
+        await this.commit(key, base, next, until);
         saved?.(next);
         this.update();
         return next;
@@ -7499,6 +7509,32 @@ export class AgentsService extends Service implements Agents {
         else this.progressing.delete(key);
       }
     });
+  }
+  /** A change the agent's runner makes to its record, applied in turn to
+   * the newest one saved here. */
+  private async agentChange(
+    key: AgentKey,
+    apply: (record: AgentRecord) => AgentRecord | Promise<AgentRecord>,
+    checked?: boolean,
+    revision?: Revision,
+    until?: SaveCondition,
+  ) {
+    const record = await this.change(
+      key,
+      () => {
+        const member = this.liveMember(key);
+        if (!member) throw new Error("No such agent on this device");
+        // In turn, so this is the newest saved record.
+        return apply(this.recordOf(member));
+      },
+      undefined,
+      "agent",
+      checked,
+      revision,
+      until,
+    );
+    if (!record) throw new Error("No such agent on this device");
+    return record;
   }
   /** Takes a timer as saved, with its Interest and run state, when another
    * program moved it on from `seen`, as another copy of the app that held the
@@ -7556,10 +7592,11 @@ export class AgentsService extends Service implements Agents {
     key: AgentKey,
     base: AgentRecord | undefined,
     given: AgentRecord | null,
+    until?: SaveCondition,
   ) {
     if (given === base) return;
     const next = given && key !== pubkeyOf(key) ? ownRecord(key, given) : given;
-    if (next) await writeRecord(this.storage, next);
+    if (next) await writeRecord(this.storage, next, until);
     else {
       if (this.storage.get(recordKey(key)) !== null)
         await removeRecord(this.storage, key);

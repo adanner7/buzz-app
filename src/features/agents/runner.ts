@@ -102,6 +102,7 @@ import {
   setAttention,
   type AgentRecord,
   type TimerProgress,
+  StaleWrite,
 } from "./store";
 import type { Start } from "./agent-start";
 import { type Pulses, pulseTyping } from "./typing";
@@ -751,6 +752,17 @@ export type RunnerHost = RunnerHandleHost & {
   /** Whether a change other than timer progress is waiting or saving. Its
    * timers wait for it, since it may rearm, restart or remove one. */
   changing(key: AgentKey): boolean;
+  /** A reminder's change to the timer at `slug` in the record, saved only
+   * if, once this program's earlier writes are done, the saved record still
+   * has that timer as this copy had it, not moved on by another copy, and
+   * `current()` still holds; otherwise it rejects with `StaleWrite` and
+   * saves nothing. */
+  changeTimer(
+    key: AgentKey,
+    slug: string,
+    apply: (record: AgentRecord) => AgentRecord,
+    current: () => boolean,
+  ): Promise<AgentRecord>;
   /** Takes the timer as saved, with its Interest and run state, when another
    * copy moved it on from `seen`, as by running, spending, removing, turning
    * off, pausing or rearming it; resolves with whether it did. Rejects when it can't
@@ -1118,16 +1130,25 @@ export class AgentRunners {
   custodyGeneration(key: AgentKey) {
     return this.custodyLosses.get(pubkeyOf(key)) ?? 0;
   }
-  /** A reminder's change to `key`'s record, which letting the agent go waits
-   * for. */
+  /** A reminder's change to the timer at `slug` in `key`'s record, which
+   * letting the agent go waits for. It is dropped, even after waiting behind
+   * this copy's other writes, if another copy moved the timer on in the
+   * saved record, or held the agent since `custody`. */
   private reminderSave(
     key: AgentKey,
+    custody: number,
+    slug: string,
     apply: (record: AgentRecord) => AgentRecord,
   ) {
     const pubkey = pubkeyOf(key);
     const saves = this.reminderSaves.get(pubkey) ?? new Set();
     this.reminderSaves.set(pubkey, saves);
-    const save = this.host.change(key, apply);
+    const save = this.host.changeTimer(
+      key,
+      slug,
+      apply,
+      () => this.custodyGeneration(key) === custody,
+    );
     saves.add(save);
     const done = () => {
       saves.delete(save);
@@ -4448,15 +4469,20 @@ export class AgentRunners {
         return false;
       if (!current()) return false;
       this.handingOff.add(timerHandoff.next[timerHandoffId]);
-      timerHandoffWrite = this.reminderSave(agent.key, (record) => {
-        const state = timerState(timer, record.timers?.[slug], seconds());
-        if (!current() || !sameTimerState(state, timerHandoff.due))
-          return record;
-        return {
-          ...record,
-          timers: { ...record.timers, [slug]: timerHandoff.next },
-        };
-      });
+      timerHandoffWrite = this.reminderSave(
+        agent.key,
+        custody,
+        slug,
+        (record) => {
+          const state = timerState(timer, record.timers?.[slug], seconds());
+          if (!current() || !sameTimerState(state, timerHandoff.due))
+            return record;
+          return {
+            ...record,
+            timers: { ...record.timers, [slug]: timerHandoff.next },
+          };
+        },
+      );
       const saved = await timerHandoffWrite;
       return saved.timers?.[slug] === timerHandoff.next && current();
     };
@@ -4866,7 +4892,7 @@ export class AgentRunners {
           // Once another copy has held the agent, this copy's record may be
           // stale, so it no longer writes it, even after custody returns.
           const settle = () =>
-            this.reminderSave(agent.key, (record) => {
+            this.reminderSave(agent.key, custody, slug, (record) => {
               const state = record.timers?.[slug];
               const { due, next } = timerHandoff;
               if (
@@ -4911,7 +4937,8 @@ export class AgentRunners {
               break;
             } catch (error) {
               console.warn("Reminder handoff was not settled", error);
-              if (attempted) break;
+              // Another copy moved it on: this one never writes it again.
+              if (attempted || error instanceof StaleWrite) break;
               this.puttingBack.set(putBackKey(agent.key, slug), pending);
               // Retiring the runner, as when the app stops, ends the wait; a
               // replaced one's retry comes early.

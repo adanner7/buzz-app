@@ -25,6 +25,8 @@ import {
   ARCHIVE_UNCHECKED_KEY,
   RECORD_PREFIX,
   STORAGE_KEY,
+  type SaveCondition,
+  StaleWrite,
   TEAMS_KEY,
   UNFINISHED_KEY,
 } from "./store";
@@ -223,14 +225,23 @@ export function fileStore(
   /** Counts every change to `items`. */
   let revision = 0;
   let queue: Promise<unknown> = Promise.resolve();
-  const write = (key: string, value: string | null, absent = false) => {
+  const write = (
+    key: string,
+    value: string | null,
+    absent = false,
+    until?: SaveCondition,
+  ) => {
     const same = pending.get(key)?.catch(() => {});
     const before = absent
       ? (same ?? Promise.resolve())
       : Promise.all([queue, same]);
-    const next = before.then(async () =>
-      absent && value !== null ? add(key, value) : save(key, value),
-    );
+    const next = before.then(async () => {
+      // As saved now, not as this program last saved it: another program
+      // may have written it since.
+      if (until && !until(read ? await read(key) : (durable.get(key) ?? null)))
+        throw new StaleWrite();
+      return absent && value !== null ? add(key, value) : save(key, value);
+    });
     pending.set(key, next);
     const done = next.then(
       (held) => {
@@ -246,7 +257,8 @@ export function fileStore(
         return kept;
       },
       (error: unknown) => {
-        console.error(`Agent state ${key} was not saved`, error);
+        if (!(error instanceof StaleWrite))
+          console.error(`Agent state ${key} was not saved`, error);
         if (pending.get(key) === next) {
           pending.delete(key);
           const kept = durable.get(key);
@@ -265,7 +277,10 @@ export function fileStore(
     keys: () => [...items.keys()],
     get: (key: string) => items.get(key) ?? null,
     read: async (key: string) => {
-      await pending.get(key);
+      // A dropped write saved nothing, so what is saved is read as it is.
+      await pending.get(key)?.catch((error: unknown) => {
+        if (!(error instanceof StaleWrite)) throw error;
+      });
       return read ? read(key) : (durable.get(key) ?? null);
     },
     scan: async (prefix: string) => {
@@ -280,11 +295,11 @@ export function fileStore(
             [...durable].filter(([key]) => key.startsWith(prefix)),
           );
     },
-    set: async (key: string, value: string | null) => {
+    set: async (key: string, value: string | null, until?: SaveCondition) => {
       if (value === null) items.delete(key);
       else items.set(key, value);
       revision++;
-      await write(key, value);
+      await write(key, value, false, until);
     },
     add: async (key: string, value: string) => {
       const held = items.get(key);

@@ -807,3 +807,110 @@ it.each([
     }
   },
 );
+
+it.each([
+  ["handoff", "noticed"],
+  ["handoff", "unnoticed"],
+  ["settle", "noticed"],
+  ["settle", "unnoticed"],
+] as const)(
+  "drops a reminder's %s save still waiting behind another write once another copy takes the agent over, %s",
+  async (stage, takeover) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const turn = gate();
+    const stalled = gate();
+    const unstall = gate();
+    const files = new Map<string, string>();
+    const storage = fileStore(
+      new Map(),
+      async (key, value) => {
+        if (key === "other") {
+          stalled.resolve();
+          await unstall.promise;
+        }
+        if (value === null) files.delete(key);
+        else files.set(key, value);
+      },
+      undefined,
+      async (key) => files.get(key) ?? null,
+    );
+    const f = await setup({ identities: [echo], storage });
+    let stall: Promise<void> | undefined;
+    try {
+      f.run.mockImplementation(async ({ trigger }) => {
+        if (trigger.type === "timer") await turn.promise;
+      });
+      await f.service.save(bot, {
+        attentionEnabled: true,
+        attention: { "watch/tick": timer, "watch/a": watch } as never,
+      });
+      if (stage === "handoff") {
+        stall = storage.set("other", "held");
+        await stalled.promise;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(storage.get(record)).toContain("handing-off");
+      } else {
+        await vi.advanceTimersByTimeAsync(60_000);
+        await vi.waitFor(() => expect(f.run).toHaveBeenCalledOnce());
+        stall = storage.set("other", "held");
+        await stalled.promise;
+        turn.resolve();
+        await vi.waitFor(() =>
+          expect(storage.get(record)).not.toContain("handing-off"),
+        );
+      }
+      // Queued, not saved: the file still holds what it did.
+      expect(files.get(record)?.includes("handing-off")).toBe(
+        stage === "settle",
+      );
+      // Noticed, this copy is told another holds it; unnoticed, as when the
+      // packaged app takes custody, only the saved record shows it.
+      if (takeover === "noticed") await takenOver(f);
+      // The copy that holds it now ran the occurrence and saved its record.
+      const theirs = JSON.parse(files.get(record) ?? "{}");
+      theirs.timers = {
+        "watch/tick": {
+          armedAt: 1_000,
+          used: stage === "handoff" ? 1 : 2,
+          nextDue: stage === "handoff" ? 1_120 : 1_180,
+        },
+      };
+      files.set(record, JSON.stringify(theirs));
+      const saved = files.get(record);
+      unstall.resolve();
+      await stall;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(files.get(record)).toBe(saved);
+      expect(f.run).toHaveBeenCalledTimes(stage === "handoff" ? 0 : 1);
+      // Reopened from the file, it runs nothing before the next occurrence.
+      const reopened = await setup({
+        identities: [echo],
+        storage: fileStore(
+          new Map(files),
+          async (key, value) => {
+            if (value === null) files.delete(key);
+            else files.set(key, value);
+          },
+          undefined,
+          async (key) => files.get(key) ?? null,
+        ),
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(
+          (stage === "handoff" ? 1_115_000 : 1_175_000) - Date.now(),
+        );
+        expect(
+          reopened.run.mock.calls.filter(
+            ([{ trigger }]) => trigger.type === "timer",
+          ),
+        ).toEqual([]);
+      } finally {
+        await reopened.ctx.fiber.dispose();
+      }
+    } finally {
+      unstall.resolve();
+      turn.resolve();
+      await f.ctx.fiber.dispose();
+    }
+  },
+);
