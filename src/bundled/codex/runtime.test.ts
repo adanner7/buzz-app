@@ -15621,3 +15621,44 @@ it("lists the owner's servers for Settings as a launch reads them, keeping the n
     cwd: "/work/space",
   });
 });
+
+it("runs a workflow turn on a session signed in as the agent itself", async () => {
+  const f = fixture();
+  const relay = keypair();
+  Object.assign(f.snapshot, {
+    viewer: pubkey,
+    origin: "https://relay.example",
+    scope: `https://relay.example:${pubkey}`,
+  });
+  f.snapshot.session.workflowAuthority = relay.pubkey;
+  const own = {
+    snapshot: () => f.snapshot,
+    subscribe: () => () => {},
+  } as unknown as RelayData;
+  Object.assign(f.runtime, {
+    readyReads: (agent: AgentHandle, signal: AbortSignal, channelId?: string) =>
+      readyAgentReads(
+        own,
+        { ...agent, relay: "wss://relay.example" },
+        signal,
+        channelId,
+      ),
+  });
+  const ask = f.delivery("@Codex workflow");
+  const event = eventDto(
+    signed(relay, {
+      kind: 9,
+      content: "@Codex workflow",
+      tags: [
+        ["h", "channel"],
+        ["p", pubkey],
+        ["buzz:workflow", "true"],
+        ["buzz:workflow-owner", owner],
+        ["buzz:workflow-mention", pubkey],
+      ],
+    }),
+  );
+  await f.runtime.run({ ...ask, trigger: { type: "mention", event } });
+  await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+  await f.complete();
+});

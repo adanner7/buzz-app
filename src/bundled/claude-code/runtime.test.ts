@@ -16,7 +16,9 @@ import {
 } from "../../features/agents/activity-transcript";
 import { type AgentKey, pubkeyOf } from "../../features/agents/membership";
 import { withLatest } from "../../features/agents/TranscriptPanel";
-import { ownerReads } from "../../features/agents/reads";
+import { ownerReads, readyAgentReads } from "../../features/agents/reads";
+import { eventDto } from "../../features/relay/events";
+import { keypair, signed } from "../../features/relay/testing";
 import { fileStore, localStore } from "../../features/agents/state";
 import {
   PROMPTS_BUDGET,
@@ -6796,4 +6798,48 @@ it("starts the next turn in a new process when the agent's MCP list changes", as
     ["00000000000000A1"],
     undefined,
   ]);
+});
+
+it("runs a workflow turn on a session signed in as the agent itself", async () => {
+  const signer = keypair();
+  const f = setup([], { workflowAuthority: signer.pubkey });
+  const own = {
+    snapshot: () => ({
+      status: "ready",
+      session: f.session,
+      viewer: self,
+      origin: "https://agent.example",
+      scope: `https://agent.example:${self}`,
+    }),
+    subscribe: () => () => {},
+  } as unknown as RelayData;
+  Object.assign(f.runtime, {
+    readyReads: (
+      agent: Readonly<{ owner: string; pubkey: string }>,
+      signal: AbortSignal,
+      channelId?: string,
+    ) =>
+      readyAgentReads(
+        own,
+        { ...agent, relay: "wss://agent.example" },
+        signal,
+        channelId,
+      ),
+  });
+  const event = eventDto(
+    signed(signer, {
+      kind: 9,
+      content: "@Claude workflow",
+      tags: [
+        ["h", channel],
+        ["p", self],
+        ["buzz:workflow", "true"],
+        ["buzz:workflow-owner", alice],
+        ["buzz:workflow-mention", self],
+      ],
+    }),
+  ) as RelayEvent;
+  await f.deliver({ type: "mention", event });
+  await flush(10);
+  expect(f.claudes().some((process) => process.prompts.length)).toBe(true);
 });

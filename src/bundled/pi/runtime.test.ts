@@ -17,7 +17,7 @@ import { type AgentStore, localStore } from "../../features/agents/store";
 import { memoryStorage } from "../../features/agents/test-fakes";
 import { assignConversationFolder } from "../../features/agents/conversation-folders";
 import { messageTokenTags } from "../../features/messages/message-tokens";
-import { ownerReads } from "../../features/agents/reads";
+import { ownerReads, readyAgentReads } from "../../features/agents/reads";
 import type { MemoryEntry } from "../../features/agents/memory";
 import type {
   Agent,
@@ -5845,4 +5845,35 @@ it("stops the rest of a usage read when one conversation fails", async () => {
   for (let tick = 0; tick < 10; tick += 1)
     await new Promise((resolve) => setTimeout(resolve, 0));
   expect(late).toBe(0);
+});
+
+it("runs a turn on a session signed in as the agent itself", async () => {
+  const f = setup();
+  const own = {
+    snapshot: () => ({
+      status: "ready",
+      session: f.session,
+      viewer: self,
+      origin: "https://agent.example",
+      scope: `https://agent.example:${self}`,
+    }),
+    subscribe: () => () => {},
+  } as unknown as RelayData;
+  Object.assign(f.runtime, {
+    readyReads: (
+      agent: AgentHandle,
+      signal: AbortSignal,
+      channelId?: string,
+      what?: string,
+    ) =>
+      readyAgentReads(
+        own,
+        { ...agent, relay: "wss://agent.example" },
+        signal,
+        channelId,
+        what,
+      ),
+  });
+  await f.deliver({ type: "mention", event: message("3", "@Pi hi") }).run;
+  expect(f.host.requests("deliver")).toHaveLength(1);
 });
