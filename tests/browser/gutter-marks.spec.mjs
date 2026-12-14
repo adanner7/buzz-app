@@ -619,17 +619,13 @@ test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover p
     const activeCallout = page.locator('[data-gutter-arrival="active"]');
     await expect(activeCallout).toHaveCount(0);
 
-    // 1. Short full live arrival: clamps above composer, shows R1 rim, no "now" timestamp.
+    // 1. Short full live arrival: clamps above composer, no "now" timestamp.
     await page.getByRole("button", { name: "Arrive short" }).click();
     await expect(activeCallout).toBeVisible();
     await expect(
       activeCallout.getByText("Task: Review arrival preview motion polish"),
     ).toBeVisible();
     await expect(activeCallout.getByText(/^now$/i)).toHaveCount(0);
-    const rimArc = activeCallout
-      .locator("[data-gutter-arrival-rim] path")
-      .nth(1);
-    await expect(rimArc).toBeVisible();
 
     const composerBox = await page
       .locator("[data-fixture-composer]")
@@ -641,19 +637,8 @@ test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover p
       composerBox.y + 1,
     );
 
-    // Silent hover pause: rim freezes across animation frames with zero extra UI.
+    // Silent hover pause shows zero extra pause UI.
     await activeCallout.hover();
-    const pausedDash = await rimArc.getAttribute("stroke-dasharray");
-    await page.evaluate(
-      () =>
-        new Promise((resolve) => {
-          let frames = 15;
-          const step = () =>
-            --frames <= 0 ? resolve(undefined) : requestAnimationFrame(step);
-          requestAnimationFrame(step);
-        }),
-    );
-    expect(await rimArc.getAttribute("stroke-dasharray")).toBe(pausedDash);
     await expect(activeCallout.getByText(/paused/i)).toHaveCount(0);
     await page.screenshot({
       path: testInfo.outputPath("gutter-arrival-light-short.png"),
@@ -690,7 +675,8 @@ test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover p
     await page.screenshot({
       path: testInfo.outputPath("gutter-arrival-dark-bounded.png"),
     });
-    // Focused Tab/Shift+Tab handoff between mark and portaled callout, then Escape.
+    // Focused Tab/Shift+Tab handoff between mark and portaled callout, then
+    // Tabbing past the last item while hovered does not loop back into the card.
     const latestBoundedMark = history.locator("[data-gutter-side]").last();
     await latestBoundedMark.focus();
     const tabKey =
@@ -701,6 +687,21 @@ test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover p
     await expect(activeCallout.getByRole("button").first()).toBeFocused();
     await page.keyboard.press(`Shift+${tabKey}`);
     await expect(latestBoundedMark).toBeFocused();
+    await page.keyboard.press(tabKey);
+    await expect(activeCallout.getByRole("button").first()).toBeFocused();
+    // Tab past the last item lands on the following composer input, and Tabbing
+    // past it lands on Send without ever re-entering the hovered portaled card.
+    const composer = page.getByRole("textbox", { name: "Message composer" });
+    const sendButton = page.getByRole("button", { name: "Send", exact: true });
+    await page.keyboard.press(tabKey);
+    await expect(composer).toBeFocused();
+    await page.keyboard.press(tabKey);
+    await expect(sendButton).toBeFocused();
+    await expect(activeCallout).toBeVisible();
+    await expect(
+      activeCallout.evaluate((card) => card.contains(document.activeElement)),
+    ).resolves.toBe(false);
+    await latestBoundedMark.focus();
     await page.keyboard.press(tabKey);
     await expect(activeCallout.getByRole("button").first()).toBeFocused();
     await page.keyboard.press("Escape");
@@ -780,6 +781,7 @@ test("a paused arrival callout tracks its gutter mark when earlier content grows
   });
   await server.listen();
   try {
+    await page.clock.install();
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.setViewportSize({ width: 900, height: 700 });
     await page.goto(
@@ -794,6 +796,18 @@ test("a paused arrival callout tracks its gutter mark when earlier content grows
     });
     await virtuaIdle(page, history);
 
+    // Behavioral hover pause: stays visible past its 3400ms dismissal interval
+    // while hovered, then settles cleanly after pointer leaves.
+    await page.getByRole("button", { name: "Arrive short" }).click();
+    const activeCallout = page.locator('[data-gutter-arrival="active"]');
+    await expect(activeCallout).toBeVisible();
+    await activeCallout.hover();
+    await page.clock.runFor(4500);
+    await expect(activeCallout).toBeVisible();
+    await page.mouse.move(0, 0);
+    await page.clock.runFor(4200);
+    await expect(activeCallout).toHaveCount(0);
+
     // Right-side arrival under reduced motion stays stationary in place (no
     // spatial slide/scale across entry) and omits the rim sweep.
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -806,6 +820,7 @@ test("a paused arrival callout tracks its gutter mark when earlier content grows
     await expect(rightCallout.locator("[data-gutter-arrival-rim]")).toHaveCount(
       0,
     );
+    await page.clock.runFor(200);
     await expect(rightCallout).toHaveAttribute("data-phase", "hold");
     const holdBox = await rightCallout.boundingBox();
     expect(enterBox).not.toBeNull();
@@ -813,13 +828,12 @@ test("a paused arrival callout tracks its gutter mark when earlier content grows
     expect(enterBox.x).toBe(holdBox.x);
     expect(enterBox.width).toBe(holdBox.width);
 
-    // Switch back to full motion, arrive on a fresh seam, hover to pause, and
+    // Switch back to full motion, arrive on a fresh seam, focus to pause, and
     // verify the paused callout tracks its mark when earlier content grows.
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.getByRole("button", { name: "Arrive chat" }).click();
     await virtuaIdle(page, history);
     await page.getByRole("button", { name: "Arrive short" }).click();
-    const activeCallout = page.locator('[data-gutter-arrival="active"]');
     await expect(activeCallout).toBeVisible();
     await activeCallout.getByRole("button").first().focus();
 

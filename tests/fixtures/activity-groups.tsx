@@ -556,11 +556,24 @@ function Fixture() {
             background: "var(--surface-composer)",
             display: "flex",
             alignItems: "center",
-            padding: "0 16px",
-            color: "var(--text-metadata)",
+            padding: "0 8px 0 16px",
+            gap: 8,
           }}
         >
-          Message #example-channel
+          <input
+            type="text"
+            readOnly
+            aria-label="Message composer"
+            placeholder="Message #example-channel"
+            style={{
+              flex: 1,
+              border: 0,
+              background: "transparent",
+              color: "var(--text-metadata)",
+              outline: "none",
+            }}
+          />
+          <Button type="button">Send</Button>
         </div>
       )}
     </main>

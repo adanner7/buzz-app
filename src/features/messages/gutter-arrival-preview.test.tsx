@@ -561,7 +561,9 @@ it("silently pauses on hover or mid-exit with zero extra UI, resumes with floor,
     document.querySelector('[data-gutter-arrival="active"]'),
   ).not.toBeNull();
 
-  // Tab from the mark enters the portaled arrival item.
+  // Tab from the mark enters the portaled arrival item (kept out of native
+  // document.body Tab order via tabIndex=-1).
+  expect(prefocusedItem).toHaveAttribute("tabindex", "-1");
   const tabIntoCallout = new KeyboardEvent("keydown", {
     key: "Tab",
     bubbles: true,
@@ -582,22 +584,62 @@ it("silently pauses on hover or mid-exit with zero extra UI, resumes with floor,
   expect(shiftTabToMark.defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(settledMark);
 
-  // Tab back into the item, then Tab off the last item hands focus back to the
-  // mark without preventing default so native Tab moves to the next control.
+  // With two items in a burst, Tab / Shift+Tab steps explicitly between them
+  // before handing off to the mark at the last item.
+  const secondItemInBurst = makeMessage("live-mark-prefocused-2", {
+    createdAt: 1792152046,
+    content: "Second item for Tab traversal",
+    threadTitle: true,
+  });
+  h.update([
+    ...h.initialRows,
+    liveTask,
+    liveThread,
+    liveEsc,
+    liveWhileMarkFocused,
+    secondItemInBurst,
+  ]);
+  const burstItem1 = within(prefocusedCallout).getByRole("button", {
+    name: /^Open thread: Arrived while mark already focused by /,
+  });
+  const burstItem2 = within(prefocusedCallout).getByRole("button", {
+    name: /^Open thread: Second item for Tab traversal by /,
+  });
+  expect(burstItem1).toHaveAttribute("tabindex", "-1");
+  expect(burstItem2).toHaveAttribute("tabindex", "-1");
   fireEvent.keyDown(settledMark, { key: "Tab" });
-  expect(document.activeElement).toBe(prefocusedItem);
+  expect(document.activeElement).toBe(burstItem1);
+  const tabToSecond = new KeyboardEvent("keydown", {
+    key: "Tab",
+    bubbles: true,
+    cancelable: true,
+  });
+  burstItem1.dispatchEvent(tabToSecond);
+  expect(tabToSecond.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(burstItem2);
+  const shiftTabToFirst = new KeyboardEvent("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  burstItem2.dispatchEvent(shiftTabToFirst);
+  expect(shiftTabToFirst.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(burstItem1);
+  fireEvent.keyDown(burstItem1, { key: "Tab" });
+  expect(document.activeElement).toBe(burstItem2);
   const tabOutOfCallout = new KeyboardEvent("keydown", {
     key: "Tab",
     bubbles: true,
     cancelable: true,
   });
-  prefocusedItem.dispatchEvent(tabOutOfCallout);
+  burstItem2.dispatchEvent(tabOutOfCallout);
   expect(tabOutOfCallout.defaultPrevented).toBe(false);
   expect(document.activeElement).toBe(settledMark);
 
   fireEvent.blur(settledMark);
   act(() => {
-    vi.advanceTimersByTime(4000);
+    vi.advanceTimersByTime(6000);
   });
   expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
 
@@ -613,6 +655,7 @@ it("silently pauses on hover or mid-exit with zero extra UI, resumes with floor,
     liveThread,
     liveEsc,
     liveWhileMarkFocused,
+    secondItemInBurst,
     liveTray,
   ]);
   expect(

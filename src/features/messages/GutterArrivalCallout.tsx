@@ -530,13 +530,26 @@ export function GutterArrivalCallout({
               "[data-arrival-item]",
             ),
           );
-          const boundary = event.shiftKey ? items[0] : items.at(-1);
-          if (!boundary || document.activeElement !== boundary) return;
-          // The portal is at the end of document.body. Shift+Tab from the
-          // first item returns to the mark; Tab from the last item hands off
-          // to the mark so native Tab continues in timeline order.
+          const index = items.indexOf(document.activeElement as HTMLElement);
+          if (index < 0) return;
+          // Arrival items stay out of document.body's native Tab order
+          // (`tabIndex={-1}`), so handle Tab/Shift+Tab between items here and
+          // hand off to the mark at the boundaries.
+          if (event.shiftKey) {
+            event.preventDefault();
+            if (index > 0) {
+              items[index - 1]?.focus({ preventScroll: true });
+            } else {
+              anchorRef.current?.focus({ preventScroll: true });
+            }
+            return;
+          }
+          if (index < items.length - 1) {
+            event.preventDefault();
+            items[index + 1]?.focus({ preventScroll: true });
+            return;
+          }
           anchorRef.current?.focus({ preventScroll: true });
-          if (event.shiftKey) event.preventDefault();
         }}
         onPointerEnter={() => {
           if (interactive) onPauseChange("card-hover", true, version);
@@ -603,7 +616,7 @@ export function GutterArrivalCallout({
               data-buzz-ui=""
               data-arrival-item={row.id}
               data-arrival-mode={info.full ? "full" : "bounded"}
-              tabIndex={interactive ? 0 : -1}
+              tabIndex={-1}
               className={styles.arrivalItem}
               aria-label={`${mark?.open ? mark.title : "Open thread"}: ${info.title} by ${authorName}`}
               onClick={() => {
