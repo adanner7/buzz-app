@@ -133,7 +133,7 @@ test("collapsed headings follow unread, confirmed mute and read changes", async 
   // A built-in heading owns unread paint when a conversation moves home.
   await summary.press("Enter");
   await beta.click({ button: "right" });
-  const move = menu.getByRole("menuitem", { name: "Move to…", exact: true });
+  const move = menu.getByRole("menuitem", { name: "Move to", exact: true });
   await move.focus();
   await move.press("ArrowRight");
   await page

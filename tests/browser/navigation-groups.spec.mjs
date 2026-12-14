@@ -22,7 +22,7 @@ async function openMove(page, row, channelName = "Beta") {
   await row.focus();
   await page.keyboard.press("Shift+F10");
   const parent = page.getByRole("menuitem", {
-    name: "Move to…",
+    name: "Move to",
     exact: true,
   });
   await expect(parent).toBeVisible();
@@ -214,12 +214,12 @@ test("row menu moves and removes a channel optimistically, retaining keyboard na
   await beta.click({ button: "right" });
   const actions = page.getByRole("menu", { name: "Actions for Beta" });
   await expect(
-    actions.getByRole("menuitem", { name: "Move to…", exact: true }),
+    actions.getByRole("menuitem", { name: "Move to", exact: true }),
   ).toBeVisible();
   await expect(
     actions.getByRole("menuitem", { name: "Mute", exact: true }),
   ).toBeVisible();
-  await page.getByRole("menuitem", { name: "Move to…", exact: true }).focus();
+  await page.getByRole("menuitem", { name: "Move to", exact: true }).focus();
   await page.keyboard.press("ArrowRight");
   const menu = page.getByRole("menu", {
     name: "Move Beta to workspace",
@@ -231,7 +231,7 @@ test("row menu moves and removes a channel optimistically, retaining keyboard na
   ).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await expect(
-    page.getByRole("menuitem", { name: "Move to…", exact: true }),
+    page.getByRole("menuitem", { name: "Move to", exact: true }),
   ).toBeFocused();
   await expect(menu).toHaveCount(0);
   await page.keyboard.press("ArrowRight");
@@ -641,12 +641,12 @@ test("optimistic Star moves close the menu before the write, roll back with visi
   });
   await page.keyboard.press("ArrowLeft");
   await expect(
-    page.getByRole("menuitem", { name: "Move to…", exact: true }),
+    page.getByRole("menuitem", { name: "Move to", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(beta).toBeFocused();
   await page.keyboard.press("ContextMenu");
-  await page.getByRole("menuitem", { name: "Move to…", exact: true }).focus();
+  await page.getByRole("menuitem", { name: "Move to", exact: true }).focus();
   await page.keyboard.press("ArrowRight");
   const held = gate(),
     started = gate();

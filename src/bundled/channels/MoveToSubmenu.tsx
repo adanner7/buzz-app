@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { RelaySession } from "../../features/relay/session";
-import { workspaceSectionOrder } from "../../features/relay/sidebar-preferences";
+import { orderedWorkspaces } from "../../features/relay/sidebar-preferences";
 import {
   MenuIcon,
   MenuItem,
@@ -19,7 +19,10 @@ import {
 import { SidebarGroupIcon } from "./SidebarGroupIcon";
 import { SidebarStarIcon } from "./SidebarStarIcon";
 
+// The sidebar's own section keys, so a workspace id can never read as Favorites.
 const FAVORITES = "starred";
+const GROUP = "group:";
+const groupKey = (id: string) => `${GROUP}${id}`;
 
 /**
  * The one "Move to" submenu for a conversation, in every menu that files it.
@@ -55,13 +58,7 @@ export function MoveToSubmenu({
   );
   const data = snapshot.data;
   // Workspaces read in the sidebar's own order, never a second ordering.
-  const byKey = new Map(
-    (data?.sections ?? []).map((group) => [`group:${group.id}`, group]),
-  );
-  const workspaces = workspaceSectionOrder(data).flatMap((key) => {
-    const group = byKey.get(key);
-    return group ? [group] : [];
-  });
+  const workspaces = orderedWorkspaces(data);
   const starred = !!data?.starred.includes(channelId);
   const placementWritable =
     preferences.writable && preferences.starWritable && !!data;
@@ -77,7 +74,7 @@ export function MoveToSubmenu({
   const returning = starred && placementWritable ? assigned : undefined;
   return (
     <MenuSubmenu>
-      <MenuSubmenuTrigger>
+      <MenuSubmenuTrigger disabled={!preferences.starWritable || !data}>
         <MenuIcon>
           <Cube3dSphereIcon size={14} />
         </MenuIcon>
@@ -88,11 +85,14 @@ export function MoveToSubmenu({
         {...(finalFocus === false ? { finalFocus } : {})}
       >
         <MenuRadioGroup
-          value={starred ? FAVORITES : (current?.id ?? "")}
+          value={starred ? FAVORITES : current ? groupKey(current.id) : ""}
           onValueChange={(value: string) => {
             if (value === FAVORITES) {
               if (!starred) onStar(true);
-            } else if (starred || value !== current?.id) onAssign(value);
+              return;
+            }
+            const sectionId = value.slice(GROUP.length);
+            if (starred || sectionId !== current?.id) onAssign(sectionId);
           }}
         >
           <MenuRadioItem
@@ -110,7 +110,7 @@ export function MoveToSubmenu({
           {workspaces.map((group) => (
             <MenuRadioItem
               key={group.id}
-              value={group.id}
+              value={groupKey(group.id)}
               selection="highlight"
               closeOnClick={closeOnClick}
               disabled={!placementWritable}

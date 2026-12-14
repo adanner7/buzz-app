@@ -660,7 +660,7 @@ appTest.describe("independent workspace controls", () => {
         .first()
         .click({ button: "right" });
       await page
-        .getByRole("menuitem", { name: "Move to…", exact: true })
+        .getByRole("menuitem", { name: "Move to", exact: true })
         .hover();
       await page
         .getByRole("menuitemradio", { name: "Mixed", exact: true })

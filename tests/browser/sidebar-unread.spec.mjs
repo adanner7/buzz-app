@@ -590,7 +590,7 @@ test("a conversation moved into a full card pins under its edge with focus", asy
   });
   const moveTo = async (id, destination) => {
     await row(page, id).click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Move to…", exact: true }).hover();
+    await page.getByRole("menuitem", { name: "Move to", exact: true }).hover();
     await page.getByRole(destination.role, destination).click();
   };
   // Park the card's last conversation in a workspace of its own.
