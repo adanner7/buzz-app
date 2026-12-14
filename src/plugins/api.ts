@@ -113,6 +113,11 @@ export type PluginManifest = Readonly<{
     /** `deviceSettings.set` may change Buzz's own preferences on this
      * device. Every plugin can read and subscribe to them without it. */
     deviceSettingWrites?: boolean;
+    /** `agents.instructionBlocks` may read the instruction blocks the
+     * owner's local agents carry into their turns: their instructions and
+     * `core` memory, team sections, a Solo chat's Canvas and every active
+     * plugin's instructions. */
+    agentInstructionReads?: boolean;
   }>;
 }>;
 // Module evaluation must be pure. apply owns resources through ctx.effect.
@@ -135,6 +140,7 @@ declare module "@deepseek-ai/cordis" {
       agentPromptSections?: readonly string[];
       webhookGateway?: boolean;
       deviceSettingWrites?: boolean;
+      agentInstructionReads?: boolean;
     }>;
   }
 }
