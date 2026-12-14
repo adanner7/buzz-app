@@ -217,6 +217,7 @@ it("gives agents a github_link_pr tool for the Solo chat they work in", async ()
       registerChatMenu: () => {},
       registerMessageAction: () => {},
       registerLink: () => {},
+      registerLinkPreview: () => {},
     },
     relay,
     agents: {
@@ -262,17 +263,19 @@ it("stops claiming GitHub links for its panel while all links open in the browse
       registerChatMenu: () => {},
       registerMessageAction: () => {},
       registerLink: () => {},
+      registerLinkPreview: () => {},
     },
     relay: relayWith([]).relay,
     agents: { addTool: () => {}, relay: () => undefined },
     inject: () => {},
     provide: () => {},
   } as never);
-  const panel = register.mock.calls[0]?.[0];
-  expect(panel.matches(pull)).toBe(true);
+  const panel = (id: string) =>
+    register.mock.calls.find(([entry]) => entry.id === id)?.[0];
+  expect(panel("object").matches(pull)).toBe(true);
   setOpenLinksInBrowser(true);
   try {
-    expect(panel.matches(pull)).toBe(false);
+    expect(panel("object").matches(pull)).toBe(false);
   } finally {
     setOpenLinksInBrowser(false);
   }
@@ -295,6 +298,7 @@ it("lets github_link_pr link a Solo chat its agent started for the owner", async
       registerChatMenu: () => {},
       registerMessageAction: () => {},
       registerLink: () => {},
+      registerLinkPreview: () => {},
     },
     relay,
     agents: {

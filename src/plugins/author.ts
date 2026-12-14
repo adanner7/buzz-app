@@ -166,6 +166,8 @@ export type {
 export type {
   NewChatProps,
   ConversationWorkspaceProps,
+  ConversationWorkspaceHandle,
+  WorkspaceMessageTarget,
   WorkspaceSlots,
   WorkspaceAsideWidth,
   PageTabTarget,
@@ -220,8 +222,16 @@ export type {
   Shortcuts,
   Shortcut,
   KeyBinding,
+  KeymapScopeHandler,
   RegisteredShortcut,
 } from "../features/shortcuts/service";
+
+export type { CommandId, Commands } from "../features/commands/service";
+export type {
+  ActivePane,
+  UiContext,
+  UiContextSnapshot,
+} from "../features/commands/ui-context";
 
 export type {
   UnreadCapability,
@@ -346,6 +356,7 @@ export type {
   SoloWorkspaceProps,
   SoloChannelGroupProps,
   SoloHeaderMenuAction,
+  SoloHeaderCreateAction,
   SoloRegionBinding,
   SoloRegionSnapshot,
   SoloRegionAction,
