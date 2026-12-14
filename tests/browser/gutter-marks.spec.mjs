@@ -680,8 +680,11 @@ test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover p
     await page.screenshot({
       path: testInfo.outputPath("gutter-arrival-dark-bounded.png"),
     });
+    // Focused Escape dismisses the callout and restores focus to the persistent mark.
+    await activeCallout.getByRole("button").first().focus();
     await page.keyboard.press("Escape");
     await expect(activeCallout).toHaveCount(0);
+    await expect(history.locator("[data-gutter-side]").last()).toBeFocused();
 
     // 3. Burst coalescing: 3 consecutive arrivals coalesce to newest 2 + "+1 earlier".
     await page.emulateMedia({ colorScheme: "light" });
@@ -708,18 +711,25 @@ test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover p
     await latestMark.click();
     await expect(latestMark).toHaveAttribute("aria-expanded", "false");
 
-    // 4. Scrolled up: new gutter arrivals settle silently with 0px scroll jump.
-    await page.mouse.move(400, 320);
+    // 4. Wheeling directly over the portaled arrival preview scrolls the history scroller
+    //    and leaves subsequent arrivals silent with 0px scroll jump while scrolled up.
+    await page.getByRole("button", { name: "Arrive short" }).click();
+    await expect(activeCallout).toBeVisible();
+    await activeCallout.hover();
+    const scrollBeforeWheel = await history.evaluate((el) => el.scrollTop);
     await wheel(page, -600, history);
     await virtuaIdle(page, history);
-    const scrollBefore = await history.evaluate((el) => el.scrollTop);
+    const scrollAfterWheel = await history.evaluate((el) => el.scrollTop);
+    expect(scrollAfterWheel).toBeLessThan(scrollBeforeWheel);
+    await expect(activeCallout).toHaveCount(0);
+
     await page
       .getByRole("button", { name: "Arrive short" })
       .evaluate((button) => button.click());
     await virtuaIdle(page, history);
     await expect(activeCallout).toHaveCount(0);
-    const scrollAfter = await history.evaluate((el) => el.scrollTop);
-    expect(scrollAfter).toBe(scrollBefore);
+    const scrollAfterArrival = await history.evaluate((el) => el.scrollTop);
+    expect(scrollAfterArrival).toBe(scrollAfterWheel);
   } finally {
     await server.close();
   }

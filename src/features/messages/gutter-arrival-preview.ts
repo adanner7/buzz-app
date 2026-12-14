@@ -76,12 +76,16 @@ export function describeArrivalPreview(
 ): ArrivalPreviewContent {
   const trimmed = row.content.trim();
   const hasNewline = /[\r\n]/.test(trimmed);
-  const lines = hasNewline
-    ? trimmed
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean)
-    : [];
+  // Splitting Markdown before spoiler redaction can break a `||...||` pair
+  // across a soft line break and expose hidden text; redact intact instead.
+  const mayContainSpoiler = trimmed.includes("||");
+  const lines =
+    hasNewline && !mayContainSpoiler
+      ? trimmed
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+      : [];
   const multiline = lines.length >= 2;
   const title = multiline
     ? plainText(lines[0] ?? "", { limit: TITLE_LIMIT }) ||

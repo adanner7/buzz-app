@@ -1344,6 +1344,7 @@ function Timeline({
     loadingOlder: window.loadingOlder,
     detached: detached.current,
     documentActive,
+    scrollerRef: scroller,
     isAtBottom: () =>
       follow.current &&
       !showJumpToLatest &&

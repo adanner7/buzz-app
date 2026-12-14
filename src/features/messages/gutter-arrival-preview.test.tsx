@@ -286,6 +286,20 @@ it("classifies short single-line titles as full and longer, multi-line, or attac
   expect(withAttachment.full).toBe(false);
   expect(withAttachment.attachmentLabel).toBe("frame.png");
   expect(withAttachment.holdMs).toBe(ARRIVAL_HOLD_BOUNDED_MS);
+
+  // Spoilers spanning a soft line break stay redacted intact without leaking hidden text.
+  const multilineSpoiler = describeArrivalPreview(
+    makeMessage("m6", {
+      threadTitle: true,
+      threadTitleFromEdit: true,
+      content: "Result ||Team A\nwins||",
+    }),
+  );
+  expect(multilineSpoiler.full).toBe(false);
+  expect(multilineSpoiler.title).toContain("[Spoiler]");
+  expect(multilineSpoiler.title).not.toContain("Team A");
+  expect(multilineSpoiler.title).not.toContain("wins");
+  expect(multilineSpoiler.excerpt).toBe("");
 });
 
 function requireElement<T extends Element>(selector: string): T {
@@ -470,18 +484,50 @@ it("silently pauses on hover or mid-exit with zero extra UI, resumes with floor,
   expect(h.onOpenThread).toHaveBeenCalledWith("live-thread", "live-thread");
   expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
 
-  // Pressing Escape dismisses immediately.
+  // Unmodified Escape dismisses only when the card or mark owns focus,
+  // preserving Shift+Escape, IME Escape, and composer Escape, and restores focus to the mark.
   const liveEsc = makeMessage("live-esc", {
     createdAt: 1792152040,
     content: "Dismiss with Escape",
     threadTitle: true,
   });
   h.update([...h.initialRows, liveTask, liveThread, liveEsc]);
+  const escCallout = requireElement<HTMLElement>(
+    '[data-gutter-arrival="active"]',
+  );
+  const escButton = within(escCallout).getByRole("button", {
+    name: /^Open thread: Dismiss with Escape by /,
+  });
+  // Focus outside the callout and mark does not consume Escape.
+  const outsideInput = document.createElement("input");
+  document.body.appendChild(outsideInput);
+  outsideInput.focus();
+  const outsideEsc = new KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
+  outsideInput.dispatchEvent(outsideEsc);
+  expect(outsideEsc.defaultPrevented).toBe(false);
   expect(
     document.querySelector('[data-gutter-arrival="active"]'),
   ).not.toBeNull();
-  fireEvent.keyDown(document, { key: "Escape" });
+  outsideInput.remove();
+
+  // Modified or composing Escape inside the callout does not dismiss it.
+  escButton.focus();
+  fireEvent.keyDown(escButton, { key: "Escape", shiftKey: true });
+  fireEvent.keyDown(escButton, { key: "Escape", metaKey: true });
+  fireEvent.keyDown(escButton, { key: "Escape", isComposing: true });
+  expect(
+    document.querySelector('[data-gutter-arrival="active"]'),
+  ).not.toBeNull();
+
+  // Plain Escape while focused inside the callout dismisses and restores focus to the mark.
+  const markBeforeEsc = requireElement<HTMLButtonElement>("[data-gutter-side]");
+  fireEvent.keyDown(escButton, { key: "Escape" });
   expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
+  expect(document.activeElement).toBe(markBeforeEsc);
 
   // Clicking the gutter mark pill dismisses the callout and expands the inline tray.
   const liveTray = makeMessage("live-tray", {
@@ -525,6 +571,13 @@ it("coalesces bursts to newest 2 items + earlier footer, supersedes older seams,
     threadTitle: true,
   });
   h.update([...h.initialRows, b1]);
+  // Focus the first item before subsequent burst arrivals trim it out: focus
+  // must transfer to the first remaining item and stay pausable/resumable.
+  const firstBurstBtn = within(
+    requireElement<HTMLElement>('[data-gutter-arrival="active"]'),
+  ).getByRole("button", { name: /^Open thread: Burst item one by / });
+  firstBurstBtn.focus();
+  expect(document.activeElement).toBe(firstBurstBtn);
   act(() => {
     vi.advanceTimersByTime(300);
   });
@@ -538,9 +591,16 @@ it("coalesces bursts to newest 2 items + earlier footer, supersedes older seams,
   expect(callouts).toHaveLength(1);
   const active = callouts[0] as HTMLElement;
   expect(within(active).queryByText("Burst item one")).toBeNull();
-  expect(within(active).getByText("Burst item two")).toBeVisible();
+  const secondBurstBtn = within(active).getByRole("button", {
+    name: /^Open thread: Burst item two by /,
+  });
+  expect(secondBurstBtn).toBeVisible();
   expect(within(active).getByText("Burst item three")).toBeVisible();
   expect(within(active).getByText("+1 earlier")).toBeVisible();
+  // Focus moved cleanly from trimmed item one to the first remaining item,
+  // and blurring it resumes the countdown cleanly.
+  expect(document.activeElement).toBe(secondBurstBtn);
+  secondBurstBtn.blur();
 
   // A 4th arrival pushes extended hold past 7000ms, where it is capped at 7000ms max.
   act(() => {
@@ -587,8 +647,12 @@ it("coalesces bursts to newest 2 items + earlier footer, supersedes older seams,
     within(activeAfterNewSeam[0] as HTMLElement).getByText("Fresh seam below"),
   ).toBeVisible();
 
-  // Dismiss, then verify unfocused window settles silently without replaying on focus return.
-  fireEvent.keyDown(document, { key: "Escape" });
+  // Dismiss via focused Escape, then verify unfocused window settles silently without replaying on focus return.
+  const activeItem = within(
+    requireElement<HTMLElement>('[data-gutter-arrival="active"]'),
+  ).getByRole("button");
+  activeItem.focus();
+  fireEvent.keyDown(activeItem, { key: "Escape" });
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
   fireEvent(window, new Event("blur"));
   const whileBlurred = makeMessage("blurred-arrival", {
@@ -628,4 +692,140 @@ it("coalesces bursts to newest 2 items + earlier footer, supersedes older seams,
     '[data-gutter-arrival="active"]',
   );
   expect(rmCallout.querySelector("[data-gutter-arrival-rim]")).toBeNull();
+});
+
+it("baselines after refresh and presentation enablement, dismisses when pane is concealed, and tracks anchor displacement while paused", async () => {
+  // 1. Retained channel refresh: ready A -> refreshing A -> settled A+B -> live C.
+  const h = createHarness();
+  const refreshed = makeMessage("refreshed-b", {
+    createdAt: 1792152020,
+    content: "Title adopted during refresh",
+    threadTitle: true,
+  });
+  h.update(h.initialRows, { refreshing: true });
+  h.update([...h.initialRows, refreshed], { refreshing: false });
+  expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
+
+  const liveAfterRefresh = makeMessage("live-c", {
+    createdAt: 1792152030,
+    content: "Live title after refresh",
+    threadTitle: true,
+  });
+  h.update([...h.initialRows, refreshed, liveAfterRefresh], {
+    refreshing: false,
+  });
+  expect(
+    within(
+      requireElement<HTMLElement>('[data-gutter-arrival="active"]'),
+    ).getByText("Live title after refresh"),
+  ).toBeVisible();
+
+  // 2. Concealing an ancestor (inactive tab under inert/aria-hidden) dismisses
+  //    immediately and suppresses arrivals until revealed again.
+  const host = h.view.container;
+  host.setAttribute("inert", "");
+  host.setAttribute("aria-hidden", "true");
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
+
+  const whileConcealed = makeMessage("while-concealed", {
+    createdAt: 1792152040,
+    content: "Arrived while tab concealed",
+    threadTitle: true,
+  });
+  h.update([...h.initialRows, refreshed, liveAfterRefresh, whileConcealed]);
+  expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
+
+  // Revealing the pane does not replay the concealed arrival, while the next live arrival shows.
+  host.removeAttribute("inert");
+  host.removeAttribute("aria-hidden");
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
+
+  const afterReveal = makeMessage("after-reveal", {
+    createdAt: 1792152050,
+    content: "Live title after returning to tab",
+    threadTitle: true,
+  });
+  h.update([
+    ...h.initialRows,
+    refreshed,
+    liveAfterRefresh,
+    whileConcealed,
+    afterReveal,
+  ]);
+  const callout = requireElement<HTMLElement>('[data-gutter-arrival="active"]');
+  expect(
+    within(callout).getByText("Live title after returning to tab"),
+  ).toBeVisible();
+
+  // 3. Anchor displacement while paused (Virtua updating list styles without scrolling)
+  //    repositions the fixed callout to track the moved mark.
+  fireEvent.pointerEnter(callout);
+  const mark = requireElement<HTMLButtonElement>("[data-gutter-side]");
+  let markTop = 120;
+  vi.spyOn(mark, "getBoundingClientRect").mockImplementation(() => ({
+    x: 20,
+    y: markTop,
+    top: markTop,
+    left: 20,
+    right: 44,
+    bottom: markTop + 24,
+    width: 24,
+    height: 24,
+    toJSON: () => ({}),
+  }));
+  const list = requireElement<HTMLElement>("ol");
+  const positioner = requireElement<HTMLElement>(
+    "[data-gutter-arrival-positioner]",
+  );
+  list.style.height = "600px";
+  await act(async () => {
+    vi.advanceTimersByTime(32);
+  });
+  expect(positioner.style.top).toBe("120px");
+
+  markTop = 210;
+  list.style.height = "690px";
+  await act(async () => {
+    vi.advanceTimersByTime(32);
+  });
+  expect(positioner.style.top).toBe("210px");
+
+  // 4. Disabled presentation skips tracking and establishes a clean baseline when enabled.
+  cleanup();
+  localStorage.clear();
+  const compactHarness = createHarness({ gutterMode: false });
+  const whileRowsMode = makeMessage("rows-mode-title", {
+    createdAt: 1792152020,
+    content: "Arrived while in Compact rows mode",
+    threadTitle: true,
+  });
+  compactHarness.update([...compactHarness.initialRows, whileRowsMode]);
+  expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
+
+  act(() => {
+    setThreadTitlePresentation(SCOPE, CHANNEL, "gutter");
+  });
+  expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
+
+  const liveAfterEnable = makeMessage("after-enable", {
+    createdAt: 1792152030,
+    content: "Arrived after enabling Gutter marks",
+    threadTitle: true,
+  });
+  compactHarness.update([
+    ...compactHarness.initialRows,
+    whileRowsMode,
+    liveAfterEnable,
+  ]);
+  expect(
+    within(
+      requireElement<HTMLElement>('[data-gutter-arrival="active"]'),
+    ).getByText("Arrived after enabling Gutter marks"),
+  ).toBeVisible();
 });

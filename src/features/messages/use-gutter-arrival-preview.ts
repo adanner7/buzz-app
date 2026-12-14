@@ -5,7 +5,12 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type RefObject,
 } from "react";
+import {
+  behindActiveOverlay,
+  observeOverlays,
+} from "../../shared/design-system/overlayLayer";
 import type { ChannelMessage, ChannelWindow } from "../relay/contracts";
 import {
   ARRIVAL_BURST_EXTEND_MS,
@@ -50,6 +55,16 @@ export type GutterArrivalController = Readonly<{
 }>;
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+const CONCEALED = '[inert], [hidden], [aria-hidden="true"]';
+
+/** Whether the conversation pane is currently visible and uncovered. */
+export function isGutterPaneVisible(element: Element | null): boolean {
+  if (!element) return true;
+  if (!element.isConnected) return false;
+  if (element.closest(CONCEALED)) return false;
+  if (behindActiveOverlay(element)) return false;
+  return true;
+}
 
 function subscribeReducedMotion(listener: () => void) {
   const media =
@@ -107,6 +122,7 @@ export function useGutterArrivalPreview({
   loadingOlder,
   detached,
   documentActive,
+  scrollerRef,
   isAtBottom,
   viewer,
   compact,
@@ -120,6 +136,7 @@ export function useGutterArrivalPreview({
   loadingOlder: boolean;
   detached: boolean;
   documentActive: boolean;
+  scrollerRef: RefObject<HTMLElement | null>;
   isAtBottom(): boolean;
   viewer?: string | undefined;
   compact: boolean;
@@ -454,22 +471,41 @@ export function useGutterArrivalPreview({
 
   useLayoutEffect(() => {
     const tracker = seen.current;
-    const recordAll = () => {
-      for (const row of rows) tracker.ids.add(row.id);
+    // Bypass scanning and ID retention altogether while gutter marks are off;
+    // enabling later establishes a fresh baseline on the first settled window.
+    if (!enabled) {
+      tracker.initialized = false;
+      tracker.ids = new Set();
+      tracker.floor = 0;
+      tracker.tailId = undefined;
+      tracker.wasPaging = false;
+      tracker.wasDetached = false;
+      if (activeRef.current) dismiss();
+      return;
+    }
+
+    // Replace the set with the current bounded window so evicted IDs are not
+    // retained for the lifetime of the mount.
+    const recordCurrentWindow = () => {
+      tracker.ids = new Set(rows.map((row) => row.id));
       tracker.floor = rows[0]?.createdAt ?? 0;
       tracker.tailId = rows.at(-1)?.id;
       tracker.wasPaging = loadingOlder;
       tracker.wasDetached = detached;
     };
 
+    // Reset baseline across loading or head-refresh turns so rows adopted when
+    // `refreshing` clears in the same commit are baselined rather than treated
+    // as live arrivals.
     if (windowStatus !== "ready" || awaitingHead) {
-      recordAll();
+      tracker.initialized = false;
+      recordCurrentWindow();
       return;
     }
 
     if (!tracker.initialized) {
       tracker.initialized = true;
-      recordAll();
+      recordCurrentWindow();
       return;
     }
 
@@ -494,12 +530,7 @@ export function useGutterArrivalPreview({
       }
     }
 
-    recordAll();
-
-    if (!enabled) {
-      if (activeRef.current) dismiss();
-      return;
-    }
+    recordCurrentWindow();
 
     // Reconcile an existing active preview if its run changed or disappeared.
     if (activeRef.current) {
@@ -519,7 +550,12 @@ export function useGutterArrivalPreview({
     }
 
     if (!newRowIds.size) return;
-    if (!isAtBottomRef.current() || !readingDocumentActive()) return;
+    if (
+      !isAtBottomRef.current() ||
+      !readingDocumentActive() ||
+      !isGutterPaneVisible(scrollerRef.current)
+    )
+      return;
 
     for (const run of runs) {
       const runId = run.ids[0];
@@ -549,9 +585,43 @@ export function useGutterArrivalPreview({
     viewer,
     compact,
     expandedIds,
+    scrollerRef,
     enqueue,
     dismiss,
   ]);
+
+  // Dismiss when a concealed ancestor (tab switch, inert pane) or active
+  // overlay (modal, menu, floating dock) covers this conversation.
+  useEffect(() => {
+    if (!enabled || typeof MutationObserver === "undefined") return;
+    const checkVisibility = () => {
+      if (!activeRef.current) return;
+      if (!isGutterPaneVisible(scrollerRef.current)) dismiss();
+    };
+    const concealment = new MutationObserver((records) => {
+      const scroller = scrollerRef.current;
+      if (!scroller) return;
+      if (
+        records.some(
+          (record) =>
+            record.target instanceof Element &&
+            record.target.contains(scroller),
+        )
+      ) {
+        checkVisibility();
+      }
+    });
+    concealment.observe(document.documentElement, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: ["inert", "hidden", "aria-hidden"],
+    });
+    const stopOverlays = observeOverlays(checkVisibility);
+    return () => {
+      concealment.disconnect();
+      stopOverlays();
+    };
+  }, [enabled, scrollerRef, dismiss]);
 
   // Dismiss when a run expands, presentation switches off, or window loses focus.
   useLayoutEffect(() => {

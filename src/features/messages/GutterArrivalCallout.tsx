@@ -33,6 +33,8 @@ import {
   type GutterArrivalSide,
   rimStrokeDash,
 } from "./gutter-arrival-preview";
+import { isGutterPaneVisible } from "./use-gutter-arrival-preview";
+import { LINE_PX, toPixels } from "./wheel-smoothing";
 import styles from "./GutterMarkRun.module.css";
 
 const SIDE_OFFSET = 8;
@@ -86,10 +88,32 @@ export function GutterArrivalCallout({
   const progressRef = useRef(initialProgress);
   progressRef.current = initialProgress;
   const originYRef = useRef(18);
+  const focusedItemIdRef = useRef<string | null>(null);
+  const lastAnchorRectRef = useRef<{
+    top: number;
+    left: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const positionRef = useRef<() => void>(() => {});
 
   const syncRim = useCallback(
     (progress: number) => {
       progressRef.current = progress;
+      const anchor = anchorRef.current;
+      const lastRect = lastAnchorRectRef.current;
+      if (anchor && lastRect) {
+        const rect = anchor.getBoundingClientRect();
+        if (
+          Math.abs(rect.top - lastRect.top) >= 0.5 ||
+          Math.abs(rect.left - lastRect.left) >= 0.5 ||
+          Math.abs(rect.width - lastRect.width) >= 0.5 ||
+          Math.abs(rect.height - lastRect.height) >= 0.5
+        ) {
+          positionRef.current();
+          return;
+        }
+      }
       if (reducedMotion) return;
       const card = cardRef.current;
       const svg = svgRef.current;
@@ -116,7 +140,7 @@ export function GutterArrivalCallout({
       arc.setAttribute("stroke-dashoffset", dash.dashoffset);
       arc.setAttribute("stroke-opacity", dash.visible ? "1" : "0");
     },
-    [reducedMotion, side],
+    [anchorRef, reducedMotion, side],
   );
 
   const position = useCallback(() => {
@@ -126,6 +150,12 @@ export function GutterArrivalCallout({
     if (!positioner || !card || !anchor) return;
 
     const anchorRect = anchor.getBoundingClientRect();
+    lastAnchorRectRef.current = {
+      top: anchorRect.top,
+      left: anchorRect.left,
+      width: anchorRect.width,
+      height: anchorRect.height,
+    };
     const scroller = anchor.closest<HTMLElement>("[data-message-scroller]");
     const boundary = anchor.closest<HTMLElement>("[data-overlay-boundary]");
     const scrollerRect = scroller?.getBoundingClientRect();
@@ -196,13 +226,20 @@ export function GutterArrivalCallout({
     card.style.setProperty("--arrival-origin-y", `${originY}px`);
     syncRim(progressRef.current);
   }, [anchorRef, side, syncRim]);
+  positionRef.current = position;
 
-  // Promote to the top layer and respect active modals/menus, as PreviewCard does.
+  // Promote to the top layer and dismiss/hide when the owning pane is concealed
+  // (e.g. inactive tab under inert/aria-hidden) or covered by an active overlay.
   useLayoutEffect(() => {
     const positioner = positionerRef.current;
     if (!positioner) return;
     const update = () => {
       const anchor = anchorRef.current;
+      if (anchor && !isGutterPaneVisible(anchor)) {
+        positioner.hidePopover?.();
+        if (interactive) onDismiss();
+        return;
+      }
       if (anchor && behindActiveOverlay(anchor, positioner)) {
         positioner.hidePopover?.();
       } else {
@@ -224,31 +261,95 @@ export function GutterArrivalCallout({
         /* Already closed or detached. */
       }
     };
-  }, [anchorRef]);
+  }, [anchorRef, interactive, onDismiss]);
 
-  // Track anchor, card size, scroller scroll, and window resize.
+  // Track anchor, card size, Virtua item displacement, scroller scroll, and resize.
   useLayoutEffect(() => {
     position();
-    const frame = requestAnimationFrame(position);
+    let frame = requestAnimationFrame(position);
+    const schedule = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(position);
+    };
     const anchor = anchorRef.current;
     const card = cardRef.current;
     const scroller = anchor?.closest<HTMLElement>("[data-message-scroller]");
+    const list = anchor?.closest("ol");
     const observer =
       typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => position())
+        ? new ResizeObserver(schedule)
         : undefined;
     if (card) observer?.observe(card);
     if (anchor) observer?.observe(anchor);
     if (scroller) observer?.observe(scroller);
+    // Watch Virtua list transforms/heights so the fixed callout tracks its mark
+    // even when an earlier message grows during hold or hover pause without
+    // scrolling or resizing the mark itself.
+    const listObserver =
+      list && typeof MutationObserver !== "undefined"
+        ? new MutationObserver(schedule)
+        : undefined;
+    if (list && listObserver) {
+      listObserver.observe(list, {
+        attributes: true,
+        attributeFilter: ["style"],
+        childList: true,
+        subtree: true,
+      });
+    }
     scroller?.addEventListener("scroll", position, { passive: true });
-    window.addEventListener("resize", position, { passive: true });
+    window.addEventListener("resize", schedule, { passive: true });
     return () => {
       cancelAnimationFrame(frame);
       observer?.disconnect();
+      listObserver?.disconnect();
       scroller?.removeEventListener("scroll", position);
-      window.removeEventListener("resize", position);
+      window.removeEventListener("resize", schedule);
     };
   }, [anchorRef, position]);
+
+  // Preserve history scrolling when wheeling directly over the portaled card.
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || !interactive) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      const scroller = anchorRef.current?.closest<HTMLElement>(
+        "[data-message-scroller]",
+      );
+      if (!scroller) return;
+      const deltaY = toPixels(event, scroller);
+      const deltaX =
+        event.deltaMode === 1
+          ? event.deltaX * LINE_PX
+          : event.deltaMode === 2
+            ? event.deltaX * scroller.clientWidth
+            : event.deltaX;
+      if (!deltaY && !deltaX) return;
+      event.preventDefault();
+      // Dispatch to the scroller so ChannelTimeline's gesture tracking and any
+      // smooth mouse-wheel handler observe the wheel event first.
+      const forwarded = new WheelEvent("wheel", {
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        deltaMode: event.deltaMode,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        ctrlKey: event.ctrlKey,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey,
+        metaKey: event.metaKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      const handled = !scroller.dispatchEvent(forwarded);
+      if (!handled) {
+        scroller.scrollBy({ top: deltaY, left: deltaX, behavior: "instant" });
+      }
+    };
+    card.addEventListener("wheel", onWheel, { passive: false });
+    return () => card.removeEventListener("wheel", onWheel);
+  }, [anchorRef, interactive]);
 
   useLayoutEffect(() => {
     if (rows.length > 0 && phase) position();
@@ -260,30 +361,83 @@ export function GutterArrivalCallout({
     return subscribeProgress((ratio) => syncRim(ratio));
   }, [subscribeProgress, reducedMotion, syncRim]);
 
-  // Escape dismisses the active arrival callout immediately.
+  // Unmodified Escape dismisses only when the visible card or its anchor mark
+  // owns focus, avoiding conflicts with composer edits and Shift+Escape.
   useEffect(() => {
     if (!interactive) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.isComposing ||
+        event.keyCode === 229
+      )
+        return;
+      const positioner = positionerRef.current;
+      const card = cardRef.current;
       const anchor = anchorRef.current;
+      if (!card || !positioner || positioner.hasAttribute("data-anchor-hidden"))
+        return;
+      const activeEl = document.activeElement;
+      const focusInCard = !!activeEl && card.contains(activeEl);
+      const focusOnMark = !!activeEl && !!anchor?.contains(activeEl);
+      if (!focusInCard && !focusOnMark) return;
       if (
         anchor &&
-        (behindModal(anchor) ||
-          behindActiveOverlay(anchor, positionerRef.current))
+        (behindModal(anchor) || behindActiveOverlay(anchor, positioner))
       )
         return;
       event.preventDefault();
       event.stopPropagation();
+      if (focusInCard) anchor?.focus({ preventScroll: true });
       onDismiss();
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
   }, [interactive, anchorRef, onDismiss]);
 
+  const visible = rows.slice(-ARRIVAL_VISIBLE_BURST_ITEMS);
+  const visibleIdsKey = visible.map((row) => row.id).join("\0");
+
+  // If a burst trims out the currently focused item, transfer focus to the
+  // first remaining item and reconcile `card-focus` so focus and pause state
+  // never drop silently to document.body.
+  useLayoutEffect(() => {
+    if (!interactive) return;
+    const card = cardRef.current;
+    if (!card) return;
+    const prevFocusedId = focusedItemIdRef.current;
+    if (
+      prevFocusedId &&
+      !visibleIdsKey.split("\0").includes(prevFocusedId) &&
+      (!document.activeElement ||
+        document.activeElement === document.body ||
+        !card.contains(document.activeElement))
+    ) {
+      const nextItem = card.querySelector<HTMLButtonElement>(
+        "[data-arrival-item]",
+      );
+      if (nextItem) {
+        nextItem.focus({ preventScroll: true });
+        focusedItemIdRef.current = nextItem.dataset.arrivalItem ?? null;
+      } else {
+        focusedItemIdRef.current = null;
+      }
+    }
+    const stillFocused = card.contains(document.activeElement);
+    if (!stillFocused) focusedItemIdRef.current = null;
+    onPauseChange("card-focus", stillFocused);
+  }, [interactive, visibleIdsKey, onPauseChange]);
+
   // Clear card hover/focus pause flags if this callout unmounts while hovered.
   useEffect(
     () => () => {
       if (interactive) {
+        focusedItemIdRef.current = null;
         onPauseChange("card-hover", false);
         onPauseChange("card-focus", false);
       }
@@ -293,7 +447,6 @@ export function GutterArrivalCallout({
 
   if (!rows.length || typeof document === "undefined") return null;
 
-  const visible = rows.slice(-ARRIVAL_VISIBLE_BURST_ITEMS);
   const hiddenCount = Math.max(0, rows.length - visible.length);
   const name = (row: ChannelMessage) =>
     resolveName(
@@ -333,14 +486,20 @@ export function GutterArrivalCallout({
         onPointerLeave={() => {
           if (interactive) onPauseChange("card-hover", false);
         }}
-        onFocus={() => {
-          if (interactive) onPauseChange("card-focus", true);
+        onFocus={(event) => {
+          if (!interactive) return;
+          focusedItemIdRef.current =
+            (event.target as Element | null)?.closest<HTMLElement>(
+              "[data-arrival-item]",
+            )?.dataset.arrivalItem ?? null;
+          onPauseChange("card-focus", true);
         }}
         onBlur={(event) => {
           if (
             interactive &&
             !event.currentTarget.contains(event.relatedTarget as Node | null)
           ) {
+            focusedItemIdRef.current = null;
             onPauseChange("card-focus", false);
           }
         }}
