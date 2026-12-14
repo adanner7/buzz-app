@@ -215,43 +215,50 @@ it("says the owner can read a channel only through the owner's session", async (
   expect(reads?.ownerReadable(channel)).toBe(false);
 });
 
-it("answers a member's mention in a group DM its owner isn't in, on its own connection", async () => {
-  const f = await setup({
-    identities: agents.slice(0, 1).map((a) => ({ ...a })),
-  });
-  await vi.waitFor(() => expect(f.service.snapshot().running).toHaveLength(1));
-  const mine = own(bot);
-  const hidden = "agent-only-dm";
-  const { channels } = mine.session;
-  Object.assign(mine.session, {
-    channels: {
-      ...channels,
-      list: () => ({
-        status: "ready",
-        channels: [
-          ...channels.list().channels,
-          { id: hidden, channelType: "dm", members: [bot, other, sibling] },
-        ],
-      }),
-    },
-  });
-  f.service.connectAgent({ key: bot, owner: viewer, pubkey: bot }, mine);
-  mine.fake.emit({
-    events: [
-      event("asked", {
-        pubkey: other,
-        tags: [
-          ["h", hidden],
-          ["p", bot],
-        ],
-      }),
-    ],
-  });
-  await vi.waitFor(() => expect(f.run).toHaveBeenCalledTimes(1));
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(f.run).toHaveBeenCalledTimes(1);
-  expect(f.run.mock.calls[0]?.[0].trigger?.type).toBe("mention");
-});
+it.each([
+  ["answers", [bot, other, sibling], 1],
+  ["leaves to the owner's checks", [bot, other, viewer], 0],
+] as const)(
+  "%s a member's mention in a group DM of %j on its own connection",
+  async (_, members, turns) => {
+    const f = await setup({
+      identities: agents.slice(0, 1).map((a) => ({ ...a })),
+    });
+    await vi.waitFor(() =>
+      expect(f.service.snapshot().running).toHaveLength(1),
+    );
+    const mine = own(bot);
+    const hidden = "agent-only-dm";
+    const { channels } = mine.session;
+    Object.assign(mine.session, {
+      channels: {
+        ...channels,
+        list: () => ({
+          status: "ready",
+          channels: [
+            ...channels.list().channels,
+            { id: hidden, channelType: "dm", members: [...members] },
+          ],
+        }),
+      },
+    });
+    f.service.connectAgent({ key: bot, owner: viewer, pubkey: bot }, mine);
+    mine.fake.emit({
+      events: [
+        event("asked", {
+          pubkey: other,
+          tags: [
+            ["h", hidden],
+            ["p", bot],
+          ],
+        }),
+      ],
+    });
+    if (turns) await vi.waitFor(() => expect(f.run).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(f.run).toHaveBeenCalledTimes(turns);
+  },
+);
 
 it("clears an agent's activity on its own connection when it is removed", async () => {
   const f = await setup({

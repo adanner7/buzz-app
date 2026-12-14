@@ -1283,7 +1283,7 @@ export class AgentsService extends Service implements Agents {
           return (
             summary?.channelType === "dm" &&
             !summary.cached &&
-            !!summary.members &&
+            hasMember(summary.members, agent.pubkey) &&
             !hasMember(summary.members, agent.owner)
           );
         }
