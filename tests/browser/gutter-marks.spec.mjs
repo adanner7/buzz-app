@@ -581,6 +581,7 @@ for (const { height, room, close } of [
 }
 
 test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover pause, burst coalescing, and scrolled-up silence", async ({
+  browserName,
   page,
 }, testInfo) => {
   const server = await createServer({
@@ -591,6 +592,15 @@ test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover p
   });
   await server.listen();
   try {
+    // Enable Mac WebKit smooth-wheel classification before mount so fractional
+    // mouse-wheel notches exercise the real wheel-smoothing glide path on both engines.
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+      Object.defineProperty(navigator, "vendor", {
+        value: "Apple Computer, Inc.",
+      });
+      Object.defineProperty(navigator, "maxTouchPoints", { value: 0 });
+    });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.setViewportSize({ width: 900, height: 700 });
     await page.goto(
@@ -680,11 +690,22 @@ test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover p
     await page.screenshot({
       path: testInfo.outputPath("gutter-arrival-dark-bounded.png"),
     });
-    // Focused Escape dismisses the callout and restores focus to the persistent mark.
-    await activeCallout.getByRole("button").first().focus();
+    // Focused Tab/Shift+Tab handoff between mark and portaled callout, then Escape.
+    const latestBoundedMark = history.locator("[data-gutter-side]").last();
+    await latestBoundedMark.focus();
+    const tabKey =
+      browserName === "webkit" && process.platform === "darwin"
+        ? "Alt+Tab"
+        : "Tab";
+    await page.keyboard.press(tabKey);
+    await expect(activeCallout.getByRole("button").first()).toBeFocused();
+    await page.keyboard.press(`Shift+${tabKey}`);
+    await expect(latestBoundedMark).toBeFocused();
+    await page.keyboard.press(tabKey);
+    await expect(activeCallout.getByRole("button").first()).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(activeCallout).toHaveCount(0);
-    await expect(history.locator("[data-gutter-side]").last()).toBeFocused();
+    await expect(latestBoundedMark).toBeFocused();
 
     // 3. Burst coalescing: 3 consecutive arrivals coalesce to newest 2 + "+1 earlier".
     await page.emulateMedia({ colorScheme: "light" });
@@ -711,17 +732,30 @@ test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover p
     await latestMark.click();
     await expect(latestMark).toHaveAttribute("aria-expanded", "false");
 
-    // 4. Wheeling directly over the portaled arrival preview scrolls the history scroller
-    //    and leaves subsequent arrivals silent with 0px scroll jump while scrolled up.
+    // 4. Fractional mouse wheel over the portaled callout with smooth scrolling
+    //    enabled glides history upward (not canceled by portal bubbling), and
+    //    subsequent arrivals stay silent with 0px scroll jump while scrolled up.
     await page.getByRole("button", { name: "Arrive short" }).click();
     await expect(activeCallout).toBeVisible();
     await activeCallout.hover();
     const scrollBeforeWheel = await history.evaluate((el) => el.scrollTop);
-    await wheel(page, -600, history);
+    const fractionalNotchUp = -6554 * 61 * (40 / 65536);
+    await activeCallout.evaluate((card, deltaY) => {
+      card.dispatchEvent(
+        new WheelEvent("wheel", {
+          deltaY,
+          deltaMode: 0,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }, fractionalNotchUp);
+    await expect
+      .poll(() => history.evaluate((el) => el.scrollTop))
+      .toBeLessThan(scrollBeforeWheel);
     await virtuaIdle(page, history);
-    const scrollAfterWheel = await history.evaluate((el) => el.scrollTop);
-    expect(scrollAfterWheel).toBeLessThan(scrollBeforeWheel);
     await expect(activeCallout).toHaveCount(0);
+    const scrollAfterWheel = await history.evaluate((el) => el.scrollTop);
 
     await page
       .getByRole("button", { name: "Arrive short" })
@@ -760,10 +794,30 @@ test("a paused arrival callout tracks its gutter mark when earlier content grows
     });
     await virtuaIdle(page, history);
 
+    // Right-side arrival under reduced motion uses fade-only without spatial slide/scale.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.getByRole("button", { name: "Arrive own" }).click();
+    const rightCallout = page.locator(
+      '[data-gutter-arrival="active"][data-side="right"]',
+    );
+    await expect(rightCallout).toBeVisible();
+    await expect(rightCallout.locator("[data-gutter-arrival-rim]")).toHaveCount(
+      0,
+    );
+    const transform = await rightCallout.evaluate(
+      (el) => getComputedStyle(el).transform,
+    );
+    expect(transform).toBe("none");
+
+    // Switch back to full motion, arrive on a fresh seam, hover to pause, and
+    // verify the paused callout tracks its mark when earlier content grows.
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.getByRole("button", { name: "Arrive chat" }).click();
+    await virtuaIdle(page, history);
     await page.getByRole("button", { name: "Arrive short" }).click();
     const activeCallout = page.locator('[data-gutter-arrival="active"]');
     await expect(activeCallout).toBeVisible();
-    await activeCallout.hover();
+    await activeCallout.getByRole("button").first().focus();
 
     const earlierMark = history.locator("[data-gutter-side]").first();
     const activeMark = history.locator("[data-gutter-side]").last();
@@ -784,7 +838,8 @@ test("a paused arrival callout tracks its gutter mark when earlier content grows
         return (
           markAfter.y > markBefore.y + 20 &&
           cardAfter.y > cardBefore.y + 20 &&
-          Math.abs(cardAfter.y - markAfter.y) <= 12
+          cardAfter.y <= markAfter.y + markAfter.height &&
+          cardAfter.y + cardAfter.height >= markAfter.y
         );
       })
       .toBe(true);

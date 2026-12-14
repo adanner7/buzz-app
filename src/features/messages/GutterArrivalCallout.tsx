@@ -333,8 +333,11 @@ export function GutterArrivalCallout({
             : event.deltaX;
       if (!deltaY && !deltaX) return;
       event.preventDefault();
+      event.stopPropagation();
       // Dispatch to the scroller so ChannelTimeline's gesture tracking and any
-      // smooth mouse-wheel handler observe the wheel event first.
+      // smooth mouse-wheel handler observe the wheel event once without the
+      // original event also bubbling through the React portal and canceling
+      // a smooth wheel glide.
       const forwarded = new WheelEvent("wheel", {
         deltaX: event.deltaX,
         deltaY: event.deltaY,
@@ -509,6 +512,32 @@ export function GutterArrivalCallout({
         style={
           { "--arrival-origin-y": `${originYRef.current}px` } as CSSProperties
         }
+        onWheel={(event) => {
+          // Prevent React portal bubbling to ChannelTimeline.onWheel, which
+          // would increment intent a second time and cancel a smooth glide.
+          if (interactive && !event.ctrlKey) event.stopPropagation();
+        }}
+        onKeyDown={(event) => {
+          if (
+            !interactive ||
+            event.key !== "Tab" ||
+            event.ctrlKey ||
+            event.metaKey
+          )
+            return;
+          const items = Array.from(
+            event.currentTarget.querySelectorAll<HTMLElement>(
+              "[data-arrival-item]",
+            ),
+          );
+          const boundary = event.shiftKey ? items[0] : items.at(-1);
+          if (!boundary || document.activeElement !== boundary) return;
+          // The portal is at the end of document.body. Shift+Tab from the
+          // first item returns to the mark; Tab from the last item hands off
+          // to the mark so native Tab continues in timeline order.
+          anchorRef.current?.focus({ preventScroll: true });
+          if (event.shiftKey) event.preventDefault();
+        }}
         onPointerEnter={() => {
           if (interactive) onPauseChange("card-hover", true, version);
         }}

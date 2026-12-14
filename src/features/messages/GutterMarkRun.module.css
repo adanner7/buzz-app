@@ -154,9 +154,12 @@
   );
 }
 
-.mark[data-arrival-pulse] {
-  animation: gutterMarkSettlePulse
-    calc(var(--duration-panel-enter) + var(--duration-fast)) var(--easing-enter);
+@media (prefers-reduced-motion: no-preference) {
+  .mark[data-arrival-pulse] {
+    animation: gutterMarkSettlePulse
+      calc(var(--duration-panel-enter) + var(--duration-fast))
+      var(--easing-enter);
+  }
 }
 
 @keyframes gutterMarkSettlePulse {
@@ -218,31 +221,49 @@
   transform-origin: right var(--arrival-origin-y, 18px);
 }
 
-.arrivalCallout[data-phase="enter"] {
-  animation: arrivalEnterLeft var(--duration-panel-enter) var(--easing-enter)
-    forwards;
+@media (prefers-reduced-motion: no-preference) {
+  .arrivalCallout[data-phase="enter"] {
+    animation: arrivalEnterLeft var(--duration-panel-enter) var(--easing-enter)
+      forwards;
+  }
+
+  .arrivalCallout[data-side="right"][data-phase="enter"] {
+    animation-name: arrivalEnterRight;
+  }
+
+  .arrivalCallout[data-phase="exit"] {
+    animation: arrivalExitLeft var(--duration-glide) var(--easing-settle)
+      forwards;
+  }
+
+  .arrivalCallout[data-side="right"][data-phase="exit"] {
+    animation-name: arrivalExitRight;
+  }
+
+  .arrivalCallout[data-phase="settling"] {
+    animation: arrivalExitLeft var(--duration-settle) var(--easing-settle)
+      forwards;
+    pointer-events: none;
+  }
+
+  .arrivalCallout[data-side="right"][data-phase="settling"] {
+    animation-name: arrivalExitRight;
+  }
 }
 
-.arrivalCallout[data-side="right"][data-phase="enter"] {
-  animation-name: arrivalEnterRight;
-}
+@media (prefers-reduced-motion: reduce) {
+  .arrivalCallout[data-phase="enter"] {
+    animation: arrivalFadeIn var(--duration-fast) linear forwards;
+  }
 
-.arrivalCallout[data-phase="exit"] {
-  animation: arrivalExitLeft var(--duration-glide) var(--easing-settle) forwards;
-}
+  .arrivalCallout[data-phase="exit"],
+  .arrivalCallout[data-phase="settling"] {
+    animation: arrivalFadeOut var(--duration-state) linear forwards;
+  }
 
-.arrivalCallout[data-side="right"][data-phase="exit"] {
-  animation-name: arrivalExitRight;
-}
-
-.arrivalCallout[data-phase="settling"] {
-  animation: arrivalExitLeft var(--duration-settle) var(--easing-settle)
-    forwards;
-  pointer-events: none;
-}
-
-.arrivalCallout[data-side="right"][data-phase="settling"] {
-  animation-name: arrivalExitRight;
+  .arrivalCallout[data-phase="settling"] {
+    pointer-events: none;
+  }
 }
 
 @keyframes arrivalEnterLeft {
@@ -470,19 +491,4 @@
   padding: var(--space-1) var(--space-2) var(--space-half);
   border-top: 1px solid var(--border-standard);
   color: var(--text-metadata);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .mark[data-arrival-pulse] {
-    animation: none;
-  }
-
-  .arrivalCallout[data-phase="enter"] {
-    animation: arrivalFadeIn var(--duration-fast) linear forwards;
-  }
-
-  .arrivalCallout[data-phase="exit"],
-  .arrivalCallout[data-phase="settling"] {
-    animation: arrivalFadeOut var(--duration-state) linear forwards;
-  }
 }

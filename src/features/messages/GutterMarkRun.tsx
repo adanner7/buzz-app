@@ -819,6 +819,25 @@ export function GutterMarkRun({
                         activeArrival.version,
                       );
                   }}
+                  onKeyDown={(event) => {
+                    if (
+                      !activeArrival ||
+                      event.key !== "Tab" ||
+                      event.shiftKey ||
+                      event.ctrlKey ||
+                      event.metaKey
+                    )
+                      return;
+                    const callout = document.querySelector<HTMLElement>(
+                      `[data-gutter-arrival-positioner]:not([data-anchor-hidden]) [data-gutter-arrival="active"][data-side="${side}"]`,
+                    );
+                    const firstItem = callout?.querySelector<HTMLElement>(
+                      "[data-arrival-item]",
+                    );
+                    if (!firstItem) return;
+                    event.preventDefault();
+                    firstItem.focus({ preventScroll: true });
+                  }}
                   onClick={(event) => {
                     opener.current = event.currentTarget;
                     if (activeArrival) arrival?.onDismiss();

@@ -530,8 +530,9 @@ it("silently pauses on hover or mid-exit with zero extra UI, resumes with floor,
   expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
   expect(document.activeElement).toBe(markBeforeEsc);
 
-  // Focusing an already-settled gutter mark before a new live arrival lands
-  // pauses the new arrival callout immediately until focus leaves the mark.
+  // Tab from a focused gutter mark moves into its portaled arrival item;
+  // Shift+Tab from the first item returns to the mark; Tab from the last item
+  // hands off to the mark so native Tab continues in document order.
   const settledMark = requireElement<HTMLButtonElement>("[data-gutter-side]");
   settledMark.focus();
   const liveWhileMarkFocused = makeMessage("live-mark-prefocused", {
@@ -546,15 +547,54 @@ it("silently pauses on hover or mid-exit with zero extra UI, resumes with floor,
     liveEsc,
     liveWhileMarkFocused,
   ]);
-  expect(
-    document.querySelector('[data-gutter-arrival="active"]'),
-  ).not.toBeNull();
+  const prefocusedCallout = requireElement<HTMLElement>(
+    '[data-gutter-arrival="active"]',
+  );
+  const prefocusedItem = within(prefocusedCallout).getByRole("button", {
+    name: /^Open thread: Arrived while mark already focused by /,
+  });
+  // Staying on the already-focused mark pauses the arrival countdown.
   act(() => {
     vi.advanceTimersByTime(5000);
   });
   expect(
     document.querySelector('[data-gutter-arrival="active"]'),
   ).not.toBeNull();
+
+  // Tab from the mark enters the portaled arrival item.
+  const tabIntoCallout = new KeyboardEvent("keydown", {
+    key: "Tab",
+    bubbles: true,
+    cancelable: true,
+  });
+  settledMark.dispatchEvent(tabIntoCallout);
+  expect(tabIntoCallout.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(prefocusedItem);
+
+  // Shift+Tab from the first item returns focus to the mark.
+  const shiftTabToMark = new KeyboardEvent("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  prefocusedItem.dispatchEvent(shiftTabToMark);
+  expect(shiftTabToMark.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(settledMark);
+
+  // Tab back into the item, then Tab off the last item hands focus back to the
+  // mark without preventing default so native Tab moves to the next control.
+  fireEvent.keyDown(settledMark, { key: "Tab" });
+  expect(document.activeElement).toBe(prefocusedItem);
+  const tabOutOfCallout = new KeyboardEvent("keydown", {
+    key: "Tab",
+    bubbles: true,
+    cancelable: true,
+  });
+  prefocusedItem.dispatchEvent(tabOutOfCallout);
+  expect(tabOutOfCallout.defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(settledMark);
+
   fireEvent.blur(settledMark);
   act(() => {
     vi.advanceTimersByTime(4000);
