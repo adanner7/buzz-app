@@ -1,5 +1,6 @@
 import type { BuzzClient, Context } from "../../buzz-mcp/client";
 import type { AddedTool } from "../../buzz-mcp/session-tools";
+import { messageQueues } from "./message-delivery";
 
 declare const operationBrand: unique symbol;
 declare const proofBrand: unique symbol;
@@ -54,6 +55,50 @@ const proofs = new WeakMap<
 /** Only native runtime call sites register clients here. */
 export function nativeToolClient(client: BuzzClient, call: NativeCall) {
   clients.set(client, call);
+}
+
+export async function callAddedTool(
+  client: BuzzClient,
+  context: Context,
+  args: Record<string, unknown>,
+  tool: AddedTool,
+  operation?: Readonly<{ proof: AgentToolProof; check(): void }>,
+) {
+  const {
+    settings: _,
+    bestie: __,
+    workspaces: ___,
+    queueMessage: ____,
+    ...plugin
+  } = client;
+  const native = clients.get(client);
+  const queue = messageQueues.get(tool);
+  const channel = context.channel;
+  let active = true;
+  try {
+    return await tool.call(
+      {
+        ...plugin,
+        ...(operation && __ ? { bestie: __ } : {}),
+        ...(native && queue && channel
+          ? {
+              queueMessage: (input) =>
+                queue(client, channel, input, () => {
+                  if (!active) throw new Error("The agent tool call has ended");
+                  native.signal.throwIfAborted();
+                  native.check();
+                  operation?.check();
+                }),
+            }
+          : {}),
+      },
+      context,
+      args,
+      operation?.proof,
+    );
+  } finally {
+    active = false;
+  }
 }
 
 export function createToolOperation(
@@ -159,7 +204,7 @@ export async function callToolOperation(
     });
     const proof = Object.freeze({}) as AgentToolProof;
     proofs.set(proof, { operation, args: input, authority, claimed: false });
-    return await tool.call(plugin, context, args, proof);
+    return await callAddedTool(client, context, args, tool, { proof, check });
   } finally {
     active = false;
     current.release();

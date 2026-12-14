@@ -10,7 +10,11 @@ import type {
 } from "../agent-protection/service";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { SessionScope } from "../agent-harness/session-scope";
-import { createEventVerifier, type RelayEvent } from "../relay/events";
+import {
+  createEventVerifier,
+  eventDto,
+  type RelayEvent,
+} from "../relay/events";
 import type { ControlAnswer, ControlRequest } from "./remote-stop";
 import { effectiveEditDto, effectiveEditFilter } from "../relay/effective-edit";
 import { verifyNativeSignatures } from "../relay/native";
@@ -205,6 +209,14 @@ export type AgentsNative = {
     event: AgentEventTemplate,
     options?: PublishOptions,
   ): Promise<RelayEvent>;
+  signMessage?(
+    member: Membership & { owner: string },
+    event: AgentEventTemplate,
+  ): Promise<RelayEvent>;
+  postMessage?(
+    member: Membership & { owner: string },
+    event: RelayEvent,
+  ): Promise<"confirmed" | "refused" | "unknown">;
   /** Checks and decrypts the owner's control frame to the agent, in the copy
    * of the app that runs it; refused anywhere else, and for anything but a
    * fresh, unseen `cancel_turn` from the agent's owner. */
@@ -347,6 +359,17 @@ export const nativeAgents = (): AgentsNative | undefined =>
               tags: event.tags ?? [],
             },
           }),
+        signMessage: async ({ pubkey, relay, owner }, event) =>
+          eventDto(
+            await invoke("app_agent_sign_message", {
+              pubkey,
+              relay,
+              owner,
+              event,
+            }),
+          ),
+        postMessage: ({ pubkey, relay, owner }, signed) =>
+          invoke("app_agent_post_message", { pubkey, relay, owner, signed }),
         decodeControl: ({ relay }, event) =>
           invoke("app_agent_control_decode", { relay, event }),
         answerControl: ({ pubkey, relay }, answer) =>

@@ -1126,6 +1126,55 @@ pub(crate) async fn app_agent_publish<R: tauri::Runtime>(
     .await
 }
 
+/// Prepares a durable message without opening a relay connection.
+#[tauri::command]
+pub(crate) async fn app_agent_sign_message(
+    state: tauri::State<'_, AppAgentHost>,
+    pubkey: String,
+    relay: String,
+    owner: String,
+    event: AppAgentEvent,
+) -> Result<Value, String> {
+    if event.kind != 9 {
+        return Err("This queue signs chat messages only".into());
+    }
+    let (agent, key) = state.custodian_key(pubkey, relay).await?;
+    if agent.owner != owner {
+        return Err("Agent ownership changed".into());
+    }
+    agent.sign(&key, event.kind, event.content, event.tags)
+}
+
+/// Posts the same signed event after restart, under current native authority.
+#[tauri::command]
+pub(crate) async fn app_agent_post_message(
+    state: tauri::State<'_, AppAgentHost>,
+    pubkey: String,
+    relay: String,
+    owner: String,
+    signed: Value,
+) -> Result<&'static str, String> {
+    let event: nostr::Event =
+        serde_json::from_value(signed.clone()).map_err(|_| "Invalid queued agent message")?;
+    if event.kind.as_u16() != 9 || event.pubkey.to_hex() != pubkey || event.verify().is_err() {
+        return Err("Invalid queued agent message".into());
+    }
+    let (agent, key, evidence) = state.custodian_signer(pubkey, relay).await?;
+    if agent.owner != owner {
+        return Err("Agent ownership changed".into());
+    }
+    let outcome = evidence
+        .run(true, async {
+            match post_receipt(&agent, &key, evidence.header(), signed).await {
+                Ok(_) => Ok("confirmed"),
+                Err(PostError::Refused(_)) => Ok("refused"),
+                Err(PostError::Uncertain(_)) => Ok("unknown"),
+            }
+        })
+        .await;
+    Ok(outcome.unwrap_or("unknown"))
+}
+
 async fn confirmed_post(
     agent: &AppAgent,
     key: &Secret,
@@ -1680,6 +1729,36 @@ async fn post(
     evidence: Option<&str>,
     signed: Value,
 ) -> Result<Value, String> {
+    post_receipt(agent, key, evidence, signed)
+        .await
+        .map_err(|error| match error {
+            PostError::Refused(message) | PostError::Uncertain(message) => message,
+        })
+}
+
+enum PostError {
+    Refused(String),
+    Uncertain(String),
+}
+
+impl From<String> for PostError {
+    fn from(message: String) -> Self {
+        Self::Uncertain(message)
+    }
+}
+
+impl From<&str> for PostError {
+    fn from(message: &str) -> Self {
+        Self::Uncertain(message.into())
+    }
+}
+
+async fn post_receipt(
+    agent: &AppAgent,
+    key: &Secret,
+    evidence: Option<&str>,
+    signed: Value,
+) -> Result<Value, PostError> {
     let event_id = signed
         .get("id")
         .and_then(Value::as_str)
@@ -1703,19 +1782,24 @@ async fn post(
     let status = response.status();
     let body = response.bytes().await.unwrap_or_default();
     if !status.is_success() {
-        return Err(format!(
+        let message = format!(
             "The community refused the agent event: {}",
             reason(status, &body)
-        ));
+        );
+        return Err(if status.is_client_error() {
+            PostError::Refused(message)
+        } else {
+            PostError::Uncertain(message)
+        });
     }
     let receipt: Value =
         serde_json::from_slice(&body[..body.len().min(16 * 1024)]).unwrap_or(Value::Null);
     if receipt.get("accepted").and_then(Value::as_bool) != Some(true)
         || receipt.get("event_id").and_then(Value::as_str) != Some(event_id.as_str())
     {
-        return Err(format!(
+        return Err(PostError::Uncertain(format!(
             "Agent event {event_id} unconfirmed; it may or may not have been accepted"
-        ));
+        )));
     }
     Ok(signed)
 }

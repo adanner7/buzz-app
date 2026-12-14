@@ -1,3 +1,4 @@
+import { purgeAgentMessages } from "../agents/message-delivery-storage";
 import { purgeUsageCache, usageCacheSize } from "../agents/session-usage";
 import { purgeArtifactStorage } from "../artifact-storage/store";
 import { purgeOutboxStorage } from "./outbox-storage";
@@ -59,6 +60,7 @@ export async function purgeRelayPartition(
   await purgeRelayCache(origin, viewer, attempt);
   await attempt("read state", () => purgeReadStateStorage(partition));
   await attempt("outbox", () => purgeOutboxStorage(partition));
+  await attempt("agent messages", () => purgeAgentMessages(partition));
   await attempt("artifacts", () => purgeArtifactStorage(viewer, origin));
   await attempt("model and effort choices", () =>
     purgeSoloModelPicks(partition),

@@ -138,6 +138,12 @@ import { type CancelTurnStatus, ControlUnanswered } from "./agent-control";
 import { AgentInbox } from "./inbox";
 import { createToolOperation, type AgentToolProvider } from "./tool-operation";
 import {
+  createAgentMessageDelivery,
+  messageQueues,
+  type AgentMessageDelivery,
+  type QueueAgentMessage,
+} from "./message-delivery";
+import {
   assignConversationFolder as assignFolder,
   ALREADY_STARTED,
   conversationFolder as storedFolder,
@@ -1934,6 +1940,7 @@ export class AgentsService extends Service implements Agents {
         this.reconnect();
         this.announce();
         runnersOf(this).catchUp(true);
+        this.drainMessages();
       }, TIMER_TICK_MS);
       return () => {
         clearInterval(tick);
@@ -2956,7 +2963,173 @@ export class AgentsService extends Service implements Agents {
       sources.stop();
     };
   }
-  tools = () => this.addedTools.snapshot();
+  tools = () => {
+    const tools = this.addedTools.snapshot();
+    if (!this.supportsMessageDelivery()) return tools;
+    for (const tool of tools) {
+      if (messageQueues.has(tool)) continue;
+      messageQueues.set(tool, (client, channel, input, check) => {
+        const checkCaller = () => {
+          check();
+          const agent = this.ready(client.key);
+          if (
+            !channel ||
+            !agent ||
+            agent.pubkey !== client.pubkey ||
+            agent.owner !== client.owner ||
+            !this.addedTools.snapshot().includes(tool) ||
+            this.reads(agent, { tags: [["h", channel]] }) !== true
+          )
+            throw new Error("The calling agent's conversation is unavailable");
+        };
+        checkCaller();
+        return this.messageOutbox.queue(
+          this.messageOperation(tool.pluginId, client.key),
+          input,
+          checkCaller,
+        );
+      });
+    }
+    return tools;
+  };
+
+  private supportsMessageDelivery() {
+    return (
+      !!this.native?.signMessage &&
+      !!this.native.postMessage &&
+      typeof indexedDB !== "undefined" &&
+      !!navigator.locks
+    );
+  }
+
+  private messageOperation(plugin: string, caller: AgentKey) {
+    const member = this.liveMember(caller);
+    const origin = member && originOf(member.relay);
+    if (
+      !member ||
+      !origin ||
+      member.owner !== this.communities.snapshot().viewer
+    )
+      throw new Error("The message's calling agent is unavailable");
+    return { partition: relayPartition(origin, member.owner), plugin, caller };
+  }
+
+  private messageSender(operation: { partition: string; caller: AgentKey }) {
+    const member = this.liveMember(operation.caller);
+    const binding = member && this.bindingOf(member);
+    if (
+      !member ||
+      !binding ||
+      binding.scope !== operation.partition ||
+      binding.controller.signal.aborted ||
+      this.communities.snapshot().viewer !== binding.viewer ||
+      !runnersOf(this).runs(member.key)
+    )
+      return;
+    return { member, binding };
+  }
+
+  private messageAccess(
+    operation: ReturnType<AgentsService["messageOperation"]>,
+    route: Pick<QueueAgentMessage, "channel" | "root" | "replyTo" | "wake">,
+    admission?: true,
+  ) {
+    const sender = this.messageSender(operation);
+    if (
+      !sender ||
+      !this.addedTools
+        .snapshot()
+        .some((tool) => tool.pluginId === operation.plugin)
+    )
+      return "unknown";
+    return sender.binding.session.agentMessageAccess(
+      sender.member.pubkey,
+      route,
+      admission,
+    );
+  }
+
+  private readonly messageOutbox = createAgentMessageDelivery({
+    access: (operation, route, admission) =>
+      this.messageAccess(operation, route, admission),
+    sign: (operation, template) => {
+      const sender = this.messageSender(operation);
+      const native = this.native;
+      if (!sender || !native?.signMessage)
+        throw new Error("The caller's signer is unavailable");
+      return native.signMessage(sender.member, template);
+    },
+    post: (operation, event) => {
+      const sender = this.messageSender(operation);
+      const native = this.native;
+      if (!sender || !native?.postMessage)
+        throw new Error("The caller's signer is unavailable");
+      return native.postMessage(sender.member, event);
+    },
+  });
+
+  get messageDelivery(): AgentMessageDelivery | undefined {
+    const owner = this.ctx.pluginOwner;
+    if (!owner || !this.supportsMessageDelivery()) return undefined;
+    const check = () => {
+      if (!this.ctx.pluginStatus.isActive(owner.id, owner.revision))
+        throw new Error("The message delivery plugin is unavailable");
+    };
+    return {
+      status: async (caller, id) => {
+        check();
+        const operation = this.messageOperation(owner.id, caller);
+        const receipt = await this.messageOutbox.status(operation, id);
+        check();
+        if (
+          this.messageOperation(owner.id, caller).partition !==
+          operation.partition
+        )
+          throw new Error("The message receipt's account changed");
+        return receipt;
+      },
+      wake: (caller, id, recipient, wake, options) => {
+        check();
+        const operation = this.messageOperation(owner.id, caller);
+        if (
+          operation.partition !==
+          this.messageOperation(owner.id, recipient).partition
+        )
+          throw new Error("Wake recipient is in a different community");
+        if (typeof options?.current !== "function")
+          throw new Error("A guarded wake needs a current predicate");
+        if (options.signal !== undefined) AbortSignal.any([options.signal]);
+        const address = Object.freeze({ ...wake });
+        const trigger = this.pluginWake(address, { plugin: owner.id });
+        return this.messageOutbox.wake(
+          operation,
+          id,
+          recipient,
+          address,
+          (route) =>
+            this.guardedWake(recipient, trigger, {
+              ...options,
+              current: () =>
+                this.messageAccess(operation, route) === "allowed" &&
+                options.current() === true,
+            }),
+          check,
+        );
+      },
+    };
+  }
+
+  private drainMessages() {
+    if (!this.supportsMessageDelivery()) return;
+    for (const { binding } of this.bound.values()) {
+      if (!binding) continue;
+      void this.messageOutbox
+        .drain(binding.scope, binding.controller.signal)
+        .catch((error: unknown) =>
+          console.warn("Agent message journal unavailable", error),
+        );
+    }
+  }
   readonly harness = harnessKit({
     relay: (key) => this.relay(key),
     reads: (key) => this.conversationReads(key),

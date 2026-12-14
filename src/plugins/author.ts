@@ -382,6 +382,11 @@ export type {
 
 export type { AddedTool } from "../buzz-mcp/session-tools";
 export type {
+  AgentMessageDelivery,
+  AgentMessageReceipt,
+  QueueAgentMessage,
+} from "../features/agents/message-delivery";
+export type {
   BuzzClient,
   Media,
   Context as AddedToolContext,
