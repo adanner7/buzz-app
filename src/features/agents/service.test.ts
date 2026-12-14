@@ -22307,7 +22307,7 @@ it("runs nothing from a relay set dropped while it waited to be applied", async 
     }
   ).configArtifactWriter;
   const publish = writer.publish;
-  let release = () => {};
+  let release: (() => void) | undefined;
   writer.publish = async (event: RelayEvent) => {
     await new Promise<void>((resolve) => {
       release = resolve;
@@ -22317,13 +22317,14 @@ it("runs nothing from a relay set dropped while it waited to be applied", async 
   const saving = f.service.save(bot, {
     attention: { "watch/chat": chat["watch/chat"] },
   });
-  await settle();
+  // Held inside the relay write before the new set and the resync arrive.
+  await vi.waitFor(() => expect(release).toBeDefined());
   // A new set waits behind it, then access may have changed.
   await f.seed("interest/other", { type: "interest", instructions: "Hey." });
   f.resync();
   await settle();
   expect(f.service.find(bot)?.attentionEnabled).toBe(false);
-  release();
+  release?.();
   await saving;
   await settle();
   // The set it dropped stays dropped until Find and a new set verify one.
