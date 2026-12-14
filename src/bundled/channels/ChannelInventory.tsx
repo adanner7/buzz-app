@@ -1867,7 +1867,7 @@ export function ChannelInventory({
         </SoloChatMenuItems>,
       );
     }
-    if (!regions.managed.has(channel.id))
+    if (preferences.starWritable && !regions.managed.has(channel.id))
       actions.push(
         <MoveToSubmenu
           key="move-channel"
