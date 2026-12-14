@@ -20,7 +20,7 @@ export const pluginCategoryDefinitions = [
   { id: "engineering", label: "Engineering", icon: CodeIcon },
   { id: "data-insights", label: "Data & insights", icon: ChartBarIcon },
   { id: "people-communities", label: "People & communities", icon: UsersIcon },
-  { id: "customize", label: "Customize Buzz", icon: PaletteIcon },
+  { id: "customize", label: "Appearance", icon: PaletteIcon },
 ] as const;
 
 // Installed plugins may still publish the original discovery categories.
