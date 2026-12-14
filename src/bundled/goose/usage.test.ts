@@ -652,6 +652,68 @@ describe("listing again", () => {
     expect(sent(restarted, 0, "session/list")).toHaveLength(4);
   });
 
+  it("keeps another agent's full session when one agent's read fills the cache", async () => {
+    const history = [
+      saved("mine", hours(1)),
+      saved("theirs", hours(2), hours(2), other),
+      ...old,
+    ];
+    const usage = cacheOf();
+    const goose = new GooseHistory(
+      fakeSpawn({ home: "/home/test", page: 1, history }),
+    );
+    await Promise.all([read(goose, usage), read(goose, usage, since, other)]);
+    // goose deleted theirs, and the cache kept no listing.
+    history.splice(1, 1);
+    for (const key of [...usage.entries.keys()])
+      if (key.endsWith("#listed")) usage.entries.delete(key);
+    await read(
+      new GooseHistory(fakeSpawn({ home: "/home/test", page: 1, history })),
+      usage,
+    );
+    const restarted = new GooseHistory(
+      fakeSpawn({ home: "/home/test", page: 1, history }),
+    );
+    expect(await read(restarted, usage, since, other)).toEqual(["theirs"]);
+  });
+
+  it("keeps another agent's older full session over a marker, and no listing", async () => {
+    const history = [
+      saved("mine", hours(1)),
+      saved("theirs", hours(2), hours(2), other),
+      ...old,
+    ];
+    const usage = cacheOf();
+    await Promise.all([
+      read(
+        new GooseHistory(fakeSpawn({ home: "/home/test", page: 1, history })),
+        usage,
+      ),
+      read(
+        new GooseHistory(fakeSpawn({ home: "/home/test", page: 1, history })),
+        usage,
+        since,
+        other,
+      ),
+    ]);
+    const restarted = new GooseHistory(
+      fakeSpawn({ home: "/home/test", page: 1, history }),
+    );
+    // Another cache's read finds theirs changed; ours is not taking part.
+    await read(restarted, cacheOf());
+    history[1] = saved("theirs", hours(0.5), hours(0.5), other);
+    await read(restarted);
+    for (const key of [...usage.entries.keys()])
+      if (key.endsWith("#listed")) usage.entries.delete(key);
+    await read(restarted, usage);
+    const key = `${JSON.stringify("~/.buzz")}/theirs`;
+    expect(usage.entries.get(key)?.value).toMatchObject({ owner: other });
+    expect(usage.entries.get(key)?.value).not.toHaveProperty("marker");
+    expect(
+      [...usage.entries.keys()].some((entry) => entry.endsWith("#listed")),
+    ).toBe(false);
+  });
+
   it("lists the whole period after a start when the cache kept no listing", async () => {
     const history = [saved("new", hours(1)), ...old];
     const usage = cacheOf();

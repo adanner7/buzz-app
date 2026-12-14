@@ -509,8 +509,17 @@ async function listing(
           whole = false;
           continue;
         }
-        if (stored.get(sessionId) !== holding(String(read.at), full))
-          save(target, sessionId, read, full);
+        const held = stored.get(sessionId);
+        const at = String(read.at);
+        // A full entry at the same stamp holds more than a marker would.
+        if (held === holding(at, full) || held === holding(at, true)) continue;
+        // An older full entry is kept for its agent's own read to replace,
+        // not lost to a marker; until then the cache lacks the session.
+        if (!full && held !== undefined && !held.endsWith("/marker")) {
+          whole = false;
+          continue;
+        }
+        save(target, sessionId, read, full);
       }
       return whole;
     };
