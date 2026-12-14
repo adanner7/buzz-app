@@ -8081,7 +8081,9 @@ export class AgentsService extends Service implements Agents {
       });
     }
     const own = this.own;
-    own.get(agent.key)?.stop();
+    // A replaced connection is swapped, not removed, so nothing sees the
+    // agent stop and its turns carry on.
+    const previous = own.get(agent.key);
     const connection: Connection = {
       epoch: 0,
       start: Math.floor(Date.now() / 1000),
@@ -8125,7 +8127,9 @@ export class AgentsService extends Service implements Agents {
       },
     };
     own.set(agent.key, entry);
-    this.update();
+    previous?.close();
+    // Its row may be unchanged, but its relay is new.
+    if (!this.update() && previous) this.notify();
     // Its listener starts connected, so no reconnect refreshes what a replaced
     // session may have missed.
     void this.coreMemory.refresh(agent.key);

@@ -346,3 +346,34 @@ it("hears Stop from another device on the agent's own connection", async () => {
   disconnect();
   expect(unsubscribe).toHaveBeenCalled();
 });
+
+it("keeps an agent's turn running when its connection is replaced", async () => {
+  const f = await setup({
+    identities: agents.slice(0, 1).map((a) => ({ ...a })),
+  });
+  await vi.waitFor(() => expect(f.service.snapshot().running).toHaveLength(1));
+  const agent = { key: bot, owner: viewer, pubkey: bot };
+  const first = own(bot);
+  f.service.connectAgent(agent, first);
+  let signal: AbortSignal | undefined;
+  f.run.mockImplementationOnce((delivery) => {
+    signal = delivery.signal;
+    return delivery.workingUntil(new Promise(() => {}));
+  });
+  first.fake.emit(mention("active"));
+  await vi.waitFor(() => expect(signal).toBeDefined());
+  const seen: { running: string[]; relay: unknown }[] = [];
+  const unsubscribe = f.service.subscribe(() =>
+    seen.push({
+      running: f.service.snapshot().running.map(({ pubkey }) => pubkey),
+      relay: f.service.relay(bot),
+    }),
+  );
+  const second = own(bot);
+  f.service.connectAgent(agent, second);
+  unsubscribe();
+  expect(seen.length).toBeGreaterThan(0);
+  for (const view of seen)
+    expect(view).toEqual({ running: [bot], relay: second.relay });
+  expect(signal?.aborted).toBe(false);
+});
