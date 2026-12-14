@@ -794,20 +794,24 @@ test("a paused arrival callout tracks its gutter mark when earlier content grows
     });
     await virtuaIdle(page, history);
 
-    // Right-side arrival under reduced motion uses fade-only without spatial slide/scale.
+    // Right-side arrival under reduced motion stays stationary in place (no
+    // spatial slide/scale across entry) and omits the rim sweep.
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.getByRole("button", { name: "Arrive own" }).click();
     const rightCallout = page.locator(
       '[data-gutter-arrival="active"][data-side="right"]',
     );
     await expect(rightCallout).toBeVisible();
+    const enterBox = await rightCallout.boundingBox();
     await expect(rightCallout.locator("[data-gutter-arrival-rim]")).toHaveCount(
       0,
     );
-    const transform = await rightCallout.evaluate(
-      (el) => getComputedStyle(el).transform,
-    );
-    expect(transform).toBe("none");
+    await expect(rightCallout).toHaveAttribute("data-phase", "hold");
+    const holdBox = await rightCallout.boundingBox();
+    expect(enterBox).not.toBeNull();
+    expect(holdBox).not.toBeNull();
+    expect(enterBox.x).toBe(holdBox.x);
+    expect(enterBox.width).toBe(holdBox.width);
 
     // Switch back to full motion, arrive on a fresh seam, hover to pause, and
     // verify the paused callout tracks its mark when earlier content grows.
