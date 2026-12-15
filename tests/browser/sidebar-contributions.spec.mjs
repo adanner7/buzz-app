@@ -2512,6 +2512,53 @@ appTest.describe("Solo header accessories", () => {
         },
       );
     });
+
+    appTest.describe("with a long Favorites list", () => {
+      const favorites = Array.from({ length: 9 }, (_, i) => `fav-${i}`);
+      appTest.use({
+        channelIds: ["alpha", "beta", "gamma", "delta", ...favorites],
+        savedSidebar: true,
+        savedSidebarStars: favorites,
+        initialSidebarSort: { starred: "alpha" },
+      });
+
+      appTest(
+        "keeps a Solo chat starred past the card's first rows real and focused",
+        async ({ page, app }) => {
+          await page.goto(
+            `${app.origin}/?solo-region-fixture&compose-workspaces&workspace-hit-targets&leading-header`,
+          );
+          await openPage(page, "Messages");
+          const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+          const section = sidebar.locator('[data-sidebar-section="starred"]');
+          // Alpha and Fav 0–8 fill the card, so Gamma sorts in as its eleventh row.
+          await expect(section.locator("[data-card-stub]")).not.toHaveCount(0);
+          await sidebar
+            .getByRole("button", { name: "Gamma", exact: true })
+            .focus();
+          await page.keyboard.press("Shift+F10");
+          await page
+            .getByRole("menuitem", { name: "Move to", exact: true })
+            .focus();
+          await page.keyboard.press("ArrowRight");
+          await page
+            .getByRole("menuitemradio", { name: "Favorites", exact: true })
+            .focus();
+          await page.keyboard.press("Enter");
+          const favorite = section.locator(
+            'button[data-channel-id="gamma"]:not([inert] *)',
+          );
+          await expect(favorite).toBeFocused();
+          await expect(page.getByRole("menu")).toHaveCount(0);
+          const ids = await section
+            .locator("[data-channel-id], [data-card-stub]")
+            .evaluateAll((rows) =>
+              rows.map((row) => row.dataset.channelId ?? "stub"),
+            );
+          expect(ids.indexOf("gamma")).toBeGreaterThanOrEqual(8);
+        },
+      );
+    });
   });
 });
 
