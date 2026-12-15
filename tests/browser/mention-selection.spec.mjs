@@ -201,6 +201,36 @@ for (const variant of variants) {
 
 // Only browser paint can prove nested fills remain visible on the real composer.
 // WebKit paints list markers and their indent apart from the selected text.
+// WebKit has no caret position between a line break and an uneditable node,
+// so without the editor's separator the caret before a mention that starts a
+// line sits at the end of the line above, and typing lands there.
+test("typing before a mention that starts a line goes before the mention", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/mentions.html");
+  await page.evaluate(() => window.mentionFixture.releaseProfiles());
+  const key = await page.evaluate(() => window.mentionFixture.first);
+  const input = page.getByRole("textbox", { name: "Message #General" });
+  await input.click();
+  await page.keyboard.type("line one");
+  await page.keyboard.press("Shift+Enter");
+  await page
+    .getByRole("button", { name: "Mention a member", exact: true })
+    .click();
+  await page
+    .getByRole("button")
+    .and(page.locator(`[data-mention-choice="${key}"]`))
+    .click();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(input).toHaveJSProperty("value", "line one\n@Honey ");
+
+  await input.evaluate((el) => el.setSelectionRange(15, 15));
+  await input.press("ArrowLeft");
+  await expect(input).toHaveJSProperty("selectionStart", 9);
+  await page.keyboard.type("X");
+  await expect(input).toHaveJSProperty("value", "line one\nX@Honey ");
+});
+
 test("selecting a list paints its text, not boxes around its markers", async ({
   page,
 }) => {
