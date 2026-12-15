@@ -240,6 +240,7 @@
     "allow-jev-classifier-set-key",
     "allow-jev-classifier-clear-key",
     "allow-app-agent-state-load",
+    "allow-app-agent-state-entry",
     "allow-app-agent-state-set",
     "allow-decide",
     "allow-speech-connect",
