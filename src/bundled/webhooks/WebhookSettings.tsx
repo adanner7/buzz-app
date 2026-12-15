@@ -911,7 +911,7 @@ function IntegrationDetail({
   integration: Readonly<{
     id: string;
     agent: string;
-    name: string;
+    name: string | undefined;
     owner?: string | undefined;
     url?: string | undefined;
     provider?: string | undefined;
@@ -935,6 +935,7 @@ function IntegrationDetail({
     integration.owner,
     integration.agent,
   ]);
+  const source = identity(integration.agent, integration.name, true);
   const channelName = useChannelNames(
     session.channels,
     (subscriptions ?? []).map(({ channel }) => channel),
@@ -961,17 +962,14 @@ function IntegrationDetail({
   return (
     <section aria-label="Integration detail" className={styles.form}>
       <header className={styles.paneHeader}>
-        <h3 className={styles.paneTitle}>{integration.name}</h3>
+        <h3 className={styles.paneTitle}>{source.name}</h3>
         <p className={styles.hint}>
           <OwnerName
             viewer={session.viewer}
             owner={integration.owner}
             identity={identity}
           />{" "}
-          · source agent{" "}
-          <IdentityName
-            identity={identity(integration.agent, integration.name, true)}
-          />
+          · source agent <IdentityName identity={source} />
         </p>
         {!owned && (
           <p className={styles.help}>
@@ -1053,7 +1051,7 @@ function IntegrationDetail({
         <section aria-label="Delete webhook" className={styles.section}>
           {confirming && (
             <p className={styles.help}>
-              Delete {integration.name}? Its URL will stop accepting deliveries.
+              Delete {source.name}? Its URL will stop accepting deliveries.
               {session.archives?.writable &&
                 " Its source agent will be archived."}{" "}
               Existing messages will stay in Buzz.
@@ -1204,10 +1202,7 @@ function Webhooks({
       provider,
       url,
       settings,
-      name:
-        namesByAgent.get(agent) ??
-        PROVIDERS.find((entry) => entry.provider === provider)?.name ??
-        provider,
+      name: namesByAgent.get(agent),
       owner: session.viewer as string | undefined,
     }),
   );
@@ -1228,19 +1223,25 @@ function Webhooks({
         !archived.has(source.agent) &&
         source.owner !== session.viewer,
     );
+  const identity = useIdentities(
+    session,
+    [...mine, ...others].flatMap((entry) => [entry.owner, entry.agent]),
+  );
+  // Only a source profile's name labels an integration, so registrations
+  // without one stay apart by their source agent's key.
+  const source = (entry: { agent: string; name: string | undefined }) =>
+    identity(entry.agent, entry.name, true);
   const yoursFirst = (entry: { owner?: string | undefined }) =>
     entry.owner === session.viewer ? 0 : 1;
   const sorted = [...mine, ...others].sort(
-    (a, b) => yoursFirst(a) - yoursFirst(b) || a.name.localeCompare(b.name),
+    (a, b) =>
+      yoursFirst(a) - yoursFirst(b) ||
+      source(a).name.localeCompare(source(b).name),
   );
   const creating = selected === CREATE;
   const chosen =
     selected ?? sorted.find((entry) => listed.has(entry.agent))?.id;
   const current = sorted.find((entry) => entry.id === chosen);
-  const identity = useIdentities(
-    session,
-    sorted.flatMap((entry) => [entry.owner, entry.agent]),
-  );
 
   function updateSettings(id: string, saved: unknown) {
     const next = integrationSettings(saved);
@@ -1338,10 +1339,10 @@ function Webhooks({
                 aria-current={current === integration || undefined}
                 onClick={() => setSelected(integration.id)}
               >
-                <RowAvatar
-                  identity={identity(integration.agent, integration.name, true)}
-                />
-                <span className={styles.rowName}>{integration.name}</span>
+                <RowAvatar identity={source(integration)} />
+                <span className={styles.rowName}>
+                  {source(integration).name}
+                </span>
                 <span className={styles.hint}>
                   <OwnerName
                     viewer={session.viewer}

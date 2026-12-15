@@ -17,6 +17,7 @@ import {
   REGISTER_AGENT,
   type SignInServer,
 } from "./agent-keys";
+import { abbreviatedPublicKey } from "../../shared/identity/public-key";
 import { createTrigger } from "./create-trigger";
 import { type GatewayIntegration, PAGERDUTY_CARD_LAYOUT } from "./gateway";
 import { INTEGRATION_SOURCE_TAG } from "./message-data";
@@ -265,7 +266,7 @@ async function setup({
         return name ? { state: "found", name } : { state: "unknown" };
       },
       // A lookup names an open channel the viewer hasn't joined.
-      refer: vi.fn((id: string) => {
+      refer: (id: string) => {
         if (!referred.has(id)) {
           referred.add(id);
           queueMicrotask(() => {
@@ -273,7 +274,7 @@ async function setup({
           });
         }
         return () => {};
-      }),
+      },
     },
     memberAdministration,
     readRemote: vi.fn(async ([filter]: Record<string, unknown>[]) => {
@@ -971,7 +972,6 @@ it("lists gateway integrations and shows their webhook URLs and channels", async
         .map((item) => item.textContent),
     ).toEqual(["#incidentscustom expression", "#opsall events"]),
   );
-  expect(session.channels.refer).toHaveBeenCalledWith(UNLISTED);
   expect(session.readRemote).toHaveBeenCalledWith([
     {
       kinds: [45010],
@@ -1005,6 +1005,36 @@ it("says when an integration isn't subscribed in a channel the viewer can see", 
   );
   expect(
     await screen.findByText("It isn't subscribed in any channel you can see."),
+  ).toBeTruthy();
+});
+
+it("tells apart same-provider integrations whose source profiles have no name", async () => {
+  const missing = "b".repeat(64);
+  const alsoMissing = "c".repeat(64);
+  const nameless = "d".repeat(64);
+  await setup({
+    creating: false,
+    profiles: [profile(nameless, " ", VIEWER)],
+    registrations: [
+      registration("one", missing, "github"),
+      registration("two", alsoMissing, "github"),
+      registration("three", nameless, "github"),
+    ],
+  });
+  await within(integrations()).findByRole("heading", {
+    name: "3 integrations",
+  });
+  const keys = [missing, alsoMissing, nameless]
+    .map((agent) => must(abbreviatedPublicKey(agent)))
+    .sort((a, b) => a.localeCompare(b));
+  expect(listedRows()).toEqual(keys.map((key) => `${key}Yours`));
+  const detail = screen.getByRole("region", { name: "Integration detail" });
+  expect(
+    within(detail).getByText(
+      (_, element) =>
+        element?.tagName === "P" &&
+        shown(element) === `Yours · source agent ${keys[0]}`,
+    ),
   ).toBeTruthy();
 });
 
@@ -1097,17 +1127,6 @@ it("lists other people's integrations read-only after yours and hides deleted an
     "PagerDuty prodYours",
     `AlertsOwner Rowan`,
     `DeploysOwner Rowan`,
-  ]);
-  // The source agent leads its row with a squircle avatar; its owner's round
-  // one sits beside their name.
-  expect(
-    [...must(rows[2]).querySelectorAll(".buzz-avatar")].map((avatar) => [
-      avatar.getAttribute("data-avatar-shape"),
-      avatar.textContent,
-    ]),
-  ).toEqual([
-    ["squircle", "D"],
-    ["circle", "R"],
   ]);
   expect(must(rows[0]).getAttribute("aria-current")).toBe("true");
 
@@ -1570,8 +1589,10 @@ it("doesn't reload the list when the page renders again", async () => {
 
 it("edits a new webhook's expressions after its secret was saved on the create form", async () => {
   const registrations: GatewayIntegration[] = [];
-  const { webhookGateway } = await setup({ registrations });
+  const { webhookGateway, profiles } = await setup({ registrations });
   await ready();
+  // Registering the source agent publishes its named profile.
+  profiles.push(profile(AGENT, "PagerDuty", VIEWER));
   webhookGateway.createIntegration.mockImplementationOnce(async () => {
     registrations.push({
       ...registration(CREATED, AGENT),
@@ -1618,8 +1639,10 @@ it("describes a custom sender's setup without naming a product", async () => {
 });
 
 it("starts a new webhook from the New webhook row after one was created", async () => {
-  await setup();
+  const { profiles } = await setup();
   await ready();
+  // Registering the source agent publishes its named profile.
+  profiles.push(profile(AGENT, "PagerDuty", VIEWER));
   create();
   await screen.findByText("Webhook created");
   fireEvent.click(

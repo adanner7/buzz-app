@@ -16,9 +16,13 @@ type Session = RelaySession;
 
 export type Integration = Readonly<{
   agent: string;
-  name: string;
+  /** The source profile's name; absent when the profile has none. */
+  name: string | undefined;
   owner?: string;
 }>;
+
+const profileName = (value: unknown) =>
+  typeof value === "string" && value.trim() ? value.trim() : undefined;
 
 export function parseIntegration(
   event: Readonly<{
@@ -27,15 +31,15 @@ export function parseIntegration(
     tags: readonly (readonly string[])[];
   }>,
 ) {
-  let name = "";
+  let name: string | undefined;
   try {
     const profile = JSON.parse(event.content) as {
       name?: unknown;
       display_name?: unknown;
     };
-    name = String(profile.display_name || profile.name || "");
+    name = profileName(profile.display_name) ?? profileName(profile.name);
   } catch {}
-  return { agent: event.pubkey, name: name || event.pubkey.slice(0, 8) };
+  return { agent: event.pubkey, name };
 }
 
 const PAGE = 200;
@@ -92,7 +96,8 @@ export type Identity = Readonly<{
 /** Names and pictures identities the way the rest of the app does: names
  * through the shared resolver, falling back to the loaded profile name, the
  * caller's fallback, then an abbreviated npub; pictures from the loaded
- * profile. Reads the profiles of `ids` that aren't loaded yet. */
+ * profile. Reads the profiles of `ids` that aren't loaded yet, within the
+ * directory's budget, reserving room for them while mounted. */
 export function useIdentities(
   session: Pick<Session, "profiles" | "names" | "media">,
   ids: readonly (string | undefined)[],
@@ -102,7 +107,13 @@ export function useIdentities(
   const generation = useProfileGeneration(profiles);
   useEffect(() => {
     void generation;
-    if (key) void profiles.ensure(key.split(","), "background").catch(() => {});
+    if (!key) return;
+    const wanted = key.split(",");
+    const release = profiles.reserve?.(wanted.length);
+    void profiles
+      .ensure(wanted.slice(0, profiles.limit?.()), "background")
+      .catch(() => {});
+    return release;
   }, [profiles, key, generation]);
   const snapshot = useSyncExternalStore(profiles.subscribe, profiles.snapshot);
   const resolveName = useIdentityNames(session.names);
