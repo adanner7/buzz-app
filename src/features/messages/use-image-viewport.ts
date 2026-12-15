@@ -223,17 +223,18 @@ export function useImageViewport(
   return { ...viewport, maxZoom, zoomTo, toggleZoomAt, panTo, constrain };
 }
 
-/** The sender's size for the original, which counts only while a copy is
- * drawn: once the original itself is drawn, its measured pixels win. */
+/** The sender's size for the original, which counts until the original
+ * itself has loaded: then its measured pixels win. While it loads, the
+ * element can still report the size of the copy it draws. */
 function claimedSize(
   element: HTMLImageElement | null,
   source: string | undefined,
   intrinsic: Size | undefined,
 ): Size | undefined {
   if (!source || !element?.naturalWidth) return intrinsic;
-  return element.src === new URL(source, document.baseURI).href
-    ? undefined
-    : intrinsic;
+  const loaded =
+    element.complete && element.src === new URL(source, document.baseURI).href;
+  return loaded ? undefined : intrinsic;
 }
 
 /** How many of the original's pixels each pixel of the drawn file covers,

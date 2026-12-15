@@ -1141,6 +1141,15 @@ function stubVariants(
   const { rerender, unmount } = render(gallery(first));
   const showNext = () => rerender(gallery(next));
   const image = screen.getByRole("img") as HTMLImageElement;
+  // jsdom never completes a load, so an element counts as complete once it
+  // has fired load for its current src.
+  const loaded = new Set<string>();
+  image.addEventListener("load", () => loaded.add(image.src));
+  vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockImplementation(
+    function (this: HTMLImageElement) {
+      return loaded.has(this.src);
+    },
+  );
   const stage = image.parentElement;
   if (!stage) throw new Error("Missing stage");
   vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(
@@ -1174,15 +1183,22 @@ it("opens on the medium image, steps to large when it is drawn upscaled, and to 
   ]);
 });
 
-it("keeps panning the zoomed image while the original loads", async () => {
+it("keeps panning and zooming by the sender's size while the original loads", async () => {
   vi.stubGlobal("devicePixelRatio", 1);
-  // No size for the original: it is still loading, with the medium drawn.
-  const { image, shown } = stubVariants({ medium: [1280, 1024] });
+  // The original is still loading, and the element still reports the size
+  // of the medium it draws.
+  const { image, shown } = stubVariants({
+    medium: [1280, 1024],
+    original: [1280, 1024],
+  });
   fireEvent.load(image);
   press(image, { x: 500, y: 400 });
   await waitFor(() => expect(shown()).toBe("original"));
   press(image, { x: 500, y: 400 }, { x: 300, y: 400 });
   expect(image.style.transform).toBe("translate(-200px, 0px) scale(4)");
+  // The 4000px original allows 800%, not the medium's 400%.
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(percent()).toBe("425%");
 });
 
 it("goes back to the variant it showed when the original fails to load", async () => {
