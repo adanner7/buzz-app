@@ -2462,6 +2462,56 @@ appTest.describe("Solo header accessories", () => {
         await expect(page.getByRole("menu")).toHaveCount(0);
       },
     );
+
+    appTest.describe("with Favorites filtered to Unreads", () => {
+      appTest.use({ savedSidebar: true });
+
+      appTest(
+        "keeps a read Solo chat starred by keyboard until focus leaves it",
+        async ({ page, app }) => {
+          await page.goto(
+            `${app.origin}/?solo-region-fixture&compose-workspaces&workspace-hit-targets&leading-header`,
+          );
+          await openPage(page, "Messages");
+          const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+          const favorites = sidebar.locator('[data-sidebar-section="starred"]');
+          await clickSidebarHeadingAction(
+            page.getByRole("button", { name: "More actions for Favorites" }),
+          );
+          await page
+            .getByRole("menuitem", { name: "Filter", exact: true })
+            .click();
+          await page
+            .getByRole("menuitemradio", { name: "Unreads", exact: true })
+            .click();
+          await closeMenus(page);
+          const chat = sidebar.getByRole("button", {
+            name: "Gamma",
+            exact: true,
+          });
+          await chat.focus();
+          await page.keyboard.press("Shift+F10");
+          await page
+            .getByRole("menuitem", { name: "Move to", exact: true })
+            .focus();
+          await page.keyboard.press("ArrowRight");
+          await page
+            .getByRole("menuitemradio", { name: "Favorites", exact: true })
+            .focus();
+          await page.keyboard.press("Enter");
+          const favorite = favorites.locator(
+            'button[data-channel-id="gamma"]:not([inert] *)',
+          );
+          await expect(favorite).toBeFocused();
+          await expect(page.getByRole("menu")).toHaveCount(0);
+          // Leaving the row lets the filter hide the read favorite again.
+          await sidebar
+            .getByRole("button", { name: "Alpha", exact: true })
+            .focus();
+          await expect(favorite).toHaveCount(0);
+        },
+      );
+    });
   });
 });
 

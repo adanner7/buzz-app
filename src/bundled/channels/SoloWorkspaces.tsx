@@ -381,7 +381,7 @@ export function SoloWorkspaces({
   const place = (
     id: string,
     operation: () => Promise<unknown>,
-    focusPlacement?: (id: string) => void,
+    focusPlacement?: (id: string, saving: Promise<unknown>) => void,
   ) => {
     const refusal = prepareSoloMove(session, id);
     if (refusal) {
@@ -391,7 +391,7 @@ export function SoloWorkspaces({
     setProjectError("");
     const saving = operation();
     hold([id]);
-    if (focusPlacement) focusPlacement(id);
+    if (focusPlacement) focusPlacement(id, saving);
     else setRowFocus(id);
     void saving.catch(() => {
       // A rollback remounts the original row. Do not steal focus if the user moved on.

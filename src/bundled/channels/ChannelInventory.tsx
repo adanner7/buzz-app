@@ -1562,8 +1562,17 @@ export function ChannelInventory({
       sidebar.toggle(key, true);
     setRowFocus(channelId);
   };
-  const placementFocus = useRef(focusChannelPlacement);
-  placementFocus.current = focusChannelPlacement;
+  /** Keeps a moved row in its new section, past that section's filter, and
+   * focuses it until focus leaves the row or the save fails. */
+  const holdPlacement = (channelId: string, saving: Promise<unknown>) => {
+    setMoved({ channelId, key: channelSectionKey(channelId) });
+    focusChannelPlacement(channelId);
+    void saving.catch(() =>
+      setMoved((last) => (last?.channelId === channelId ? undefined : last)),
+    );
+  };
+  const placementHandoff = useRef(holdPlacement);
+  placementHandoff.current = holdPlacement;
   const moveChannel = (
     channelId: string,
     operation: () => Promise<unknown>,
@@ -1575,11 +1584,9 @@ export function ChannelInventory({
       surface.focus();
     } else {
       closeRowMenu();
-      setMoved({ channelId, key: channelSectionKey(channelId) });
-      focusChannelPlacement(channelId);
+      holdPlacement(channelId, saving);
     }
     void saving.catch(() => {
-      setMoved((last) => (last?.channelId === channelId ? undefined : last));
       // The session exposes retry even after page/menu unmount. Restore a row
       // focus lost to rollback, but never steal focus from another control.
       if (
@@ -2190,7 +2197,8 @@ export function ChannelInventory({
         if (currentRowMenu.current) recoveryFocus.current = channelId;
         setRowFocus(channelId);
       },
-      focusPlacement: (channelId: string) => placementFocus.current(channelId),
+      focusPlacement: (channelId: string, saving: Promise<unknown>) =>
+        placementHandoff.current(channelId, saving),
       closeMenu: closeRowMenu,
     };
     muteRecovery.current = callbacks;

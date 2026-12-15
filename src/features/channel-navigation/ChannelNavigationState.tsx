@@ -194,8 +194,8 @@ type Handoff = State & {
   muteRecovery: RefObject<
     | {
         focus(channelId: string): void;
-        /** Reveals and focuses the row where a move placed the channel. */
-        focusPlacement(channelId: string): void;
+        /** Reveals, holds and focuses the row where a move placed the channel. */
+        focusPlacement(channelId: string, saving: Promise<unknown>): void;
         closeMenu(): void;
       }
     | undefined
@@ -240,7 +240,7 @@ export function ChannelNavigationProvider({
   const muteRecovery = useRef<
     | {
         focus(channelId: string): void;
-        focusPlacement(channelId: string): void;
+        focusPlacement(channelId: string, saving: Promise<unknown>): void;
         closeMenu(): void;
       }
     | undefined
