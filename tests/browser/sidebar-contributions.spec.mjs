@@ -2429,6 +2429,39 @@ appTest.describe("Solo header accessories", () => {
         ).toBeVisible();
       },
     );
+
+    appTest(
+      "follows a Solo chat to Favorites when it is starred by keyboard",
+      async ({ page, app }) => {
+        await page.goto(
+          `${app.origin}/?solo-region-fixture&compose-workspaces&workspace-hit-targets&leading-header`,
+        );
+        await openPage(page, "Messages");
+        const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+        const favorites = sidebar.locator('[data-sidebar-section="starred"]');
+        const chat = sidebar.getByRole("button", {
+          name: "Gamma",
+          exact: true,
+        });
+        await chat.focus();
+        await page.keyboard.press("Shift+F10");
+        const move = page.getByRole("menuitem", {
+          name: "Move to",
+          exact: true,
+        });
+        await move.focus();
+        await page.keyboard.press("ArrowRight");
+        await page
+          .getByRole("menuitemradio", { name: "Favorites", exact: true })
+          .focus();
+        await page.keyboard.press("Enter");
+        const favorite = favorites.locator(
+          'button[data-channel-id="gamma"]:not([inert] *)',
+        );
+        await expect(favorite).toBeFocused();
+        await expect(page.getByRole("menu")).toHaveCount(0);
+      },
+    );
   });
 });
 

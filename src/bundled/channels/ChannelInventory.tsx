@@ -1552,13 +1552,18 @@ export function ChannelInventory({
     setActingOn(undefined);
   }, [current?.id]);
   const focusChannelPlacement = (channelId: string) => {
+    const key = channelSectionKey(channelId);
+    // Solo chats show here only as favorites; elsewhere Solo owns their rows.
     if (
+      key === "starred" ||
       queries.channels.list().channels.find(({ id }) => id === channelId)
         ?.channelType !== "solo"
     )
-      sidebar.toggle(channelSectionKey(channelId), true);
+      sidebar.toggle(key, true);
     setRowFocus(channelId);
   };
+  const placementFocus = useRef(focusChannelPlacement);
+  placementFocus.current = focusChannelPlacement;
   const moveChannel = (
     channelId: string,
     operation: () => Promise<unknown>,
@@ -2185,6 +2190,7 @@ export function ChannelInventory({
         if (currentRowMenu.current) recoveryFocus.current = channelId;
         setRowFocus(channelId);
       },
+      focusPlacement: (channelId: string) => placementFocus.current(channelId),
       closeMenu: closeRowMenu,
     };
     muteRecovery.current = callbacks;

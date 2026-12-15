@@ -372,8 +372,17 @@ export function SoloWorkspaces({
   const move = (id: string, projectId?: string) =>
     place(id, () => preferences.assign(id, projectId));
   const star = (id: string, starred: boolean) =>
-    place(id, () => preferences.setStar(id, starred));
-  const place = (id: string, operation: () => Promise<unknown>) => {
+    place(
+      id,
+      () => preferences.setStar(id, starred),
+      // A favorite leaves Solo for the sidebar's Favorites row.
+      starred ? handoff?.muteRecovery.current?.focusPlacement : undefined,
+    );
+  const place = (
+    id: string,
+    operation: () => Promise<unknown>,
+    focusPlacement?: (id: string) => void,
+  ) => {
     const refusal = prepareSoloMove(session, id);
     if (refusal) {
       setProjectError(refusal);
@@ -382,7 +391,8 @@ export function SoloWorkspaces({
     setProjectError("");
     const saving = operation();
     hold([id]);
-    setRowFocus(id);
+    if (focusPlacement) focusPlacement(id);
+    else setRowFocus(id);
     void saving.catch(() => {
       // A rollback remounts the original row. Do not steal focus if the user moved on.
       if (
