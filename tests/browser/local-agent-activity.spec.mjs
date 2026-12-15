@@ -1435,6 +1435,23 @@ for (const requestIs of [
         })
         .toBe(true);
     };
+    // Each of `locators` comes after the one before it in reading order.
+    const inOrder = async (...locators) => {
+      for (let i = 1; i < locators.length; i++) {
+        await expect
+          .poll(async () =>
+            locators[i - 1].evaluate(
+              (node, after) =>
+                !!(
+                  node.compareDocumentPosition(after) &
+                  Node.DOCUMENT_POSITION_FOLLOWING
+                ),
+              await locators[i].elementHandle(),
+            ),
+          )
+          .toBe(true);
+      }
+    };
     const signed = (author, content, parent) => {
       const key = new Uint8Array(32);
       key[31] = author;
@@ -1599,15 +1616,7 @@ for (const requestIs of [
       await under(request.content, "Any update?");
       // The closed branch's summary belongs to the request, so the work
       // goes below it.
-      await expect
-        .poll(async () => {
-          const [summary, cue] = await Promise.all([
-            branch(request).boundingBox(),
-            cues.boundingBox(),
-          ]);
-          return !!summary && !!cue && summary.y + summary.height <= cue.y;
-        })
-        .toBe(true);
+      await inOrder(branch(request), cues);
       await openBranch(request);
     }
     await under("Checking that now");
@@ -1627,22 +1636,11 @@ for (const requestIs of [
           exact: true,
         }),
       ).toBeVisible();
-      await expect
-        .poll(async () => {
-          const [bubble, summary, cue] = await Promise.all([
-            row(first).locator("[data-message-action-anchor]").boundingBox(),
-            branch(first).boundingBox(),
-            cues.boundingBox(),
-          ]);
-          return (
-            !!bubble &&
-            !!summary &&
-            !!cue &&
-            bubble.y + bubble.height <= summary.y &&
-            summary.y + summary.height <= cue.y
-          );
-        })
-        .toBe(true);
+      await inOrder(
+        row(first).getByText("Checking that now", { exact: true }),
+        branch(first),
+        cues,
+      );
       await openBranch(first);
       await joined(first, anyone);
     }
