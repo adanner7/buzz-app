@@ -992,6 +992,11 @@ fn manifest_without_min_buzz_version<S: serde::Serializer>(
 ) -> std::result::Result<S::Ok, S::Error> {
     Manifest {
         min_buzz_version: None,
+        // Newer than Buzz 1.0.17, which rejects it; kept beside the artifact.
+        host: manifest.host.clone().map(|host| HostGrants {
+            agent_instruction_reads: false,
+            ..host
+        }),
         ..manifest.clone()
     }
     .serialize(serializer)
@@ -999,8 +1004,9 @@ fn manifest_without_min_buzz_version<S: serde::Serializer>(
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Installed {
-    /// Saved without `minBuzzVersion`: a Buzz from before the field rejects the
-    /// whole registry over an unknown key, and the gate reads it from the artifact.
+    /// Saved without `minBuzzVersion` or `host.agentInstructionReads`: a Buzz
+    /// from before a field rejects the whole registry over an unknown key, so
+    /// the catalog reads them from beside the artifact.
     #[serde(serialize_with = "manifest_without_min_buzz_version")]
     manifest: Manifest,
     current: String,
@@ -1669,8 +1675,23 @@ impl Manager {
             .join(id)
             .join(format!("{revision}.min-buzz-version"))
     }
+    /// Marks an artifact whose manifest grants `host.agentInstructionReads`,
+    /// which `registry.json` cannot hold (see `Installed`).
+    fn instruction_reads_path(&self, id: &str, revision: &str) -> PathBuf {
+        self.root
+            .join("artifacts")
+            .join(id)
+            .join(format!("{revision}.agent-instruction-reads"))
+    }
     fn save_min_buzz_version(&self, manifest: &Manifest, revision: &str) -> Result<()> {
         // An artifact's revision is its hash, so an existing file is already right.
+        if manifest
+            .host
+            .as_ref()
+            .is_some_and(|host| host.agent_instruction_reads)
+        {
+            atomic_write(&self.instruction_reads_path(&manifest.id, revision), b"")?;
+        }
         match &manifest.min_buzz_version {
             Some(version) => atomic_write(
                 &self.min_buzz_version_path(&manifest.id, revision),
@@ -1770,8 +1791,13 @@ impl Manager {
             } else {
                 None
             };
+            let reads = self.instruction_reads_path(&id, &p.current).exists();
             let manifest = Manifest {
                 min_buzz_version: self.saved_min_buzz_version(&id, &p.current),
+                host: p.manifest.host.map(|host| HostGrants {
+                    agent_instruction_reads: reads,
+                    ..host
+                }),
                 ..p.manifest
             };
             // The frontend does not load a plugin the catalog reports an error for.
@@ -3974,6 +4000,41 @@ mod tests {
         assert!(error.contains("this is Buzz 1.9.9"), "{error}");
         // A manager that does not know its Buzz version refuses nothing.
         assert!(manifest.check_buzz_version(None).is_ok());
+    }
+
+    #[test]
+    fn the_registry_omits_the_instruction_reads_grant_and_the_catalog_keeps_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let manager = Manager::open(Some(temp.path().into()), "test", false).unwrap();
+        let source = temp.path().join("build");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("plugin.js"), "export function apply() {}").unwrap();
+        fs::write(
+            source.join("manifest.json"),
+            r#"{"id":"example.page","name":"Example","apiVersion":1,"host":{"agentInstructionReads":true}}"#,
+        )
+        .unwrap();
+        sign_source(&source);
+        manager.install(&source).unwrap();
+        // Buzz 1.0.17 rejects the whole registry over a host field it doesn't know.
+        let registry = fs::read_to_string(manager.storage_root().join("registry.json")).unwrap();
+        assert!(!registry.contains("agentInstructionReads"), "{registry}");
+        let read = |manager: &Manager| {
+            manager
+                .catalog()
+                .unwrap()
+                .plugins
+                .into_iter()
+                .find(|plugin| plugin.manifest.id == "example.page")
+                .unwrap()
+                .manifest
+                .host
+                .is_some_and(|host| host.agent_instruction_reads)
+        };
+        assert!(read(&manager));
+        assert!(read(
+            &Manager::open(Some(temp.path().into()), "test", false).unwrap()
+        ));
     }
 
     #[test]
