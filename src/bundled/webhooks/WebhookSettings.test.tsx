@@ -926,10 +926,7 @@ it("lists gateway integrations and shows their webhook URLs and channels", async
     name: "2 integrations",
   });
   const rows = within(integrations()).getAllByRole("button");
-  expect(rows.map(shown)).toEqual([
-    "DeploysYours",
-    "PagerDuty prodYours",
-  ]);
+  expect(rows.map(shown)).toEqual(["DeploysYours", "PagerDuty prodYours"]);
   expect(must(rows[0]).getAttribute("aria-current")).toBe("true");
   expect(
     within(
