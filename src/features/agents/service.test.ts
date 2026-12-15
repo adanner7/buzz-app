@@ -3482,16 +3482,112 @@ describe("guarded plugin wakes", () => {
     expect(f.post).not.toHaveBeenCalled();
   });
 
-  it("keeps explicit host denial terminal after permission is restored", async () => {
+  it.each([
+    { name: "host denial", access: "denied", current: true, reconnect: false },
+    {
+      name: "host denial during reconnect",
+      access: "denied",
+      current: true,
+      reconnect: true,
+    },
+    {
+      name: "plugin veto during reconnect",
+      access: "allowed",
+      current: false,
+      reconnect: true,
+    },
+    {
+      name: "plugin veto during pending host proof",
+      access: "unknown",
+      current: false,
+      reconnect: false,
+    },
+  ] as const)(
+    "keeps $name terminal after authority is restored",
+    async (change) => {
+      const operationId = "release-ready";
+      const access = vi.fn<() => "allowed" | "denied" | "unknown">(
+        () => "allowed",
+      );
+      const f = await confirmedWake(operationId, access);
+      const { delivery, run } = f;
+      let current = true;
+      const entered = runnerGate<Delivery<Config>>();
+      const held = runnerGate();
+      onTestFinished(() => held.resolve());
+      run.mockImplementationOnce((turn) => {
+        entered.resolve(turn);
+        return held.promise;
+      });
+      const deliver = () =>
+        delivery.wake(bot, operationId, bot, wake, { current: () => current });
+      const outcome = expect(deliver()).resolves.toMatchObject({
+        status: "dropped",
+      });
+      const turn = await entered.promise;
+      access.mockReturnValue(change.access);
+      current = change.current;
+      if (change.reconnect) f.recover();
+      expect(turn.current()).toBe(false);
+      await outcome;
+      access.mockReturnValue("allowed");
+      current = true;
+      await expect(deliver()).resolves.toEqual({ status: "dropped" });
+      expect(run).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("closes an ACP wake after custody is lost and regained before handoff", async () => {
     const operationId = "release-ready";
-    const access = vi.fn<() => "allowed" | "denied">(() => "denied");
-    const { delivery, run } = await confirmedWake(operationId, access);
+    const f = await confirmedWake(operationId);
+    const transport = fakeSpawn({ hold: true });
+    const acp = await AcpProcess.start(transport.spawn, GOOSE, {
+      cwd: "/work",
+      serve: transport.serve,
+    });
+    onTestFinished(() => acp.kill());
+    const session = await acp.open({
+      cwd: "/work",
+      systemPrompt: "",
+      choice: () => ({ provider: "", model: "" }),
+    });
+    const release = runnerGate();
+    const waiting = runnerGate();
+    onTestFinished(() => release.resolve());
+    session.beforeTurn = async () => {
+      waiting.resolve();
+      await release.promise;
+    };
+    f.run.mockImplementationOnce((turn) => {
+      turn.workingUntil(
+        session.send(wake.text, {
+          current: turn.current,
+          ...(turn.accepted ? { accepted: turn.accepted } : {}),
+        }),
+      );
+    });
     const deliver = () =>
-      delivery.wake(bot, operationId, bot, wake, { current: () => true });
-    await expect(deliver()).resolves.toMatchObject({ status: "dropped" });
-    access.mockReturnValue("allowed");
+      f.delivery.wake(bot, operationId, bot, wake, { current: () => true });
+    const outcome = expect(deliver()).resolves.toMatchObject({
+      status: "dropped",
+      reason: "unavailable",
+    });
+    await waiting.promise;
+    f.native.claim.mockResolvedValue(false);
+    f.emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
+    await vi.waitFor(() =>
+      expect(f.plugin.agents.canDeliverMention(bot)).toBe(false),
+    );
+    f.native.claim.mockResolvedValue(true);
+    f.emit({ events: [event("2", { pubkey: viewer, tags: [["p", bot]] })] });
+    await vi.waitFor(() =>
+      expect(f.plugin.agents.canDeliverMention(bot)).toBe(true),
+    );
+    f.recover();
+    release.resolve();
+    await outcome;
     await expect(deliver()).resolves.toEqual({ status: "dropped" });
-    expect(run).not.toHaveBeenCalled();
+    expect(transport.geese[0]?.turns).toEqual([]);
   });
 
   it.each(["stale", "stop", "delivered"] as const)(

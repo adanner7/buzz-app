@@ -3129,6 +3129,7 @@ export class AgentsService extends Service implements Agents {
         if (typeof options?.current !== "function")
           throw new Error("A guarded wake needs a current predicate");
         if (options.signal !== undefined) AbortSignal.any([options.signal]);
+        const custodyGeneration = runnersOf(this).custodyGeneration(recipient);
         const address = Object.freeze({ ...wake });
         const trigger = this.pluginWake(address, { plugin: owner.id });
         return this.messageOutbox.wake(operation, id, {
@@ -3138,11 +3139,15 @@ export class AgentsService extends Service implements Agents {
           run: (route) =>
             this.guardedWake(recipient, trigger, {
               ...options,
-              durable: true,
+              durable: { custodyGeneration },
               current: () => {
                 const access = this.messageAccess(operation, route);
-                if (access === "unknown") return "pending";
-                return access === "allowed" && options.current();
+                if (access === "denied" || access === "unavailable")
+                  return false;
+                const proof = options.current();
+                return access === "unknown" && proof === true
+                  ? "pending"
+                  : proof;
               },
             }),
         });
@@ -3265,7 +3270,6 @@ export class AgentsService extends Service implements Agents {
         current?.pubkey === agent.pubkey &&
         current.owner === agent.owner &&
         current.type === agent.type &&
-        runnersOf(this).runs(key) &&
         this.member(current, address) === true &&
         this.reads({ ...current, pubkey: binding.viewer }, address) === true;
       if (!authorized) return "unavailable";

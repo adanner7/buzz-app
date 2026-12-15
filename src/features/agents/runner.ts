@@ -1278,7 +1278,8 @@ export class AgentRunners {
   wakeGuarded(
     key: AgentKey,
     trigger: PluginTrigger,
-    options: GuardedWakeOptions & Readonly<{ durable?: true }>,
+    options: GuardedWakeOptions &
+      Readonly<{ durable?: { custodyGeneration: number } }>,
     availability: () => WakeAvailability,
     lifetime: AbortSignal,
   ): Promise<GuardedWakeOutcome> {
@@ -1309,37 +1310,41 @@ export class AgentRunners {
       };
       const drop = (reason: WakeDropReason = "refused") =>
         finish({ status: "dropped", reason });
-      const available = (beforeHandoff: boolean) => {
-        if (controller.aborted || lifetime.aborted) {
+      const state = (): WakeAvailability => {
+        const lostCustody =
+          options.durable &&
+          options.durable.custodyGeneration !== this.custodyGeneration(key);
+        return controller.aborted ||
+          lifetime.aborted ||
+          lostCustody ||
+          !this.runs(key)
+          ? "unavailable"
+          : availability();
+      };
+      const canCheck = (state: WakeAvailability) => {
+        if (
+          state === "unavailable" ||
+          (state === "reconnecting" && !options.durable)
+        ) {
           drop("unavailable");
           return false;
         }
-        const state = availability();
-        if (state === "unavailable") {
-          drop("unavailable");
-          return false;
-        }
-        if (options.signal?.aborted) {
-          drop(state === "available" ? "aborted" : "unavailable");
-        } else if (state === "available") {
-          return true;
-        } else if (options.durable && beforeHandoff) {
-          finish({ status: "pending" });
-        } else {
-          drop("unavailable");
-        }
+        if (!options.signal?.aborted) return true;
+        drop(state === "available" ? "aborted" : "unavailable");
         return false;
       };
       const current = (beforeHandoff = true) => {
         if (outcome && outcome.status !== "delivered") return false;
-        if (!available(beforeHandoff)) return false;
         try {
+          const before = state();
+          if (!canCheck(before)) return false;
           const valid = options.current();
-          const mayRetry =
-            beforeHandoff && (valid === true || valid === "pending");
-          if (!available(mayRetry)) return false;
-          if (valid === true) return true;
-          if (valid === "pending" && beforeHandoff)
+          const after = state();
+          if (!canCheck(after)) return false;
+          const reconnecting =
+            before === "reconnecting" || after === "reconnecting";
+          if (valid === true && !reconnecting) return true;
+          if (beforeHandoff && (valid === true || valid === "pending"))
             finish({ status: "pending" });
           else drop("stale");
         } catch {
