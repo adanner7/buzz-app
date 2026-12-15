@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useLayoutEffect,
   useRef,
@@ -23,9 +24,15 @@ export type MessageGroup = Readonly<{
    * which is given the control that had keyboard focus in the avatar the
    * preview drew, if one had. A preview that stops or starts ending the
    * group leaves and joins again. Absent once the row ends its group
-   * itself: a joined preview leaves, and the row then offers no group. */
-  join: (() => (avatarFocus: Element | undefined) => void) | undefined;
-  /** Whether that focus is still where the preview that left had it. The
+   * itself: a joined preview leaves, and the row then offers no group.
+   *
+   * A preview that was a row of its own until this commit gives the control
+   * that had keyboard focus in its own portraits or name line, if one had.
+   * The group's avatar names it from here on. */
+  join:
+    | ((named?: Element) => (avatarFocus: Element | undefined) => void)
+    | undefined;
+  /** Whether the focus a preview gave is still where the preview had it. The
    * preview that draws the group's avatar next asks, and focuses its copy. */
   takeAvatarFocus(): boolean;
   /** The row draws its own avatar although the preview is joined: keyboard
@@ -87,6 +94,17 @@ export function AgentResponsePreview({
   // preview is drawn outside the slot, but is inside it in React's tree, so
   // its focus events arrive at the slot.
   const avatarFocus = useRef<EventTarget | null>(null);
+  // A row of its own names its work with its portraits and its name line. It
+  // gives both up in the commit that joins a group, so they are gone before
+  // the join can read the focus inside them: each reports it as it goes.
+  const namedFocus = useRef<Element | undefined>(undefined);
+  const names = useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    return () => {
+      const focused = node.ownerDocument.activeElement;
+      if (focused && node.contains(focused)) namedFocus.current = focused;
+    };
+  }, []);
   const join = continues === "live" ? group?.join : undefined;
   // The group's avatar is here only while this is joined as the group's last
   // row, so no painted frame shows it on the message, or on a preview below,
@@ -97,7 +115,7 @@ export function AgentResponsePreview({
   const [ends, setEnds] = useState(false);
   useLayoutEffect(() => {
     if (!join) return;
-    const leave = join();
+    const leave = join(namedFocus.current);
     setEnds(!stackNext);
     return () => {
       // Focus in the avatar's preview is focus on the avatar.
@@ -112,13 +130,18 @@ export function AgentResponsePreview({
       setEnds(false);
     };
   }, [join, stackNext]);
+  // Only a join in the commit that removed them takes that focus.
+  useLayoutEffect(() => {
+    namedFocus.current = undefined;
+  });
   // Bubbles end a group with its avatar: the row's own, which this preview
   // draws while it is joined as the group's last row. A row that holds its
   // avatar for the focus on it keeps it, and gives it up in the render that
   // focus leaves.
   const drawsAvatar = !!group && !flat && ends && !group.holdsAvatar;
   // Another preview drew the avatar until it left, or until this one joined
-  // below it. Focus that was on it there stays on the avatar, here.
+  // below it. Focus that was on it there stays on the avatar, here, as does
+  // focus on what named a row of its own until it joined.
   const takeAvatarFocus = group?.takeAvatarFocus;
   useLayoutEffect(() => {
     if (drawsAvatar && takeAvatarFocus?.())
@@ -192,6 +215,7 @@ export function AgentResponsePreview({
                   return (
                     <Portrait
                       key={agent.id}
+                      ref={onClick ? names : undefined}
                       type={onClick ? "button" : undefined}
                       className={`${styles.agentAvatarGroupItem}${onClick ? ` ${styles.agentProfileButton}` : ""}`}
                       data-buzz-ui={onClick ? "" : undefined}
@@ -216,7 +240,7 @@ export function AgentResponsePreview({
             </div>
           )}
           {!stackPrevious && (
-            <div className={styles.messageHeader}>
+            <div ref={names} className={styles.messageHeader}>
               <div className={styles.byline}>
                 <strong className={styles.author}>
                   <Author

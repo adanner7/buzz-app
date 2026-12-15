@@ -462,29 +462,39 @@ function MessageRowContent({
     window.addEventListener("focus", recheck);
     return () => window.removeEventListener("focus", recheck);
   }, [avatarFocused]);
-  // The control that had keyboard focus in the avatar on work that has left.
-  // The focus stays on the group's avatar, wherever that is drawn next.
+  // The control that had keyboard focus in the avatar on work that has left,
+  // or in what named work that has joined. The focus stays on the group's
+  // avatar, wherever that is drawn next.
   const avatarFocusReturns = useRef<Element | undefined>(undefined);
   // For the one commit that settles where. With no work left the avatar is
   // this row's again, but a row stacked onto the next one draws none: it
   // draws its own for that commit, and the focus holds it there from then on,
   // as it holds an avatar that was focused when the next row arrived.
   const [avatarReturns, setAvatarReturns] = useState(false);
-  const joinGroup = useCallback(() => {
-    setContinued((count) => count + 1);
-    return (avatarFocus: Element | undefined) => {
-      setContinued((count) => count - 1);
-      if (!avatarFocus) return;
-      avatarFocusReturns.current = avatarFocus;
-      setAvatarReturns(true);
-      // Where the avatar is drawn next settles in commits that end with this
-      // task. Past it, an avatar drawn under this row is not this one moving.
-      queueMicrotask(() => {
-        if (avatarFocusReturns.current === avatarFocus)
-          avatarFocusReturns.current = undefined;
-      });
-    };
+  const returnAvatarFocus = useCallback((from: Element) => {
+    avatarFocusReturns.current = from;
+    setAvatarReturns(true);
+    // Where the avatar is drawn next settles in commits that end with this
+    // task. Past it, an avatar drawn under this row is not this one moving.
+    queueMicrotask(() => {
+      if (avatarFocusReturns.current === from)
+        avatarFocusReturns.current = undefined;
+    });
   }, []);
+  // Work that was a row of its own, under this row's branch summary, joins
+  // with the focus that was on its own avatar or name. Both go as it joins,
+  // and the group's avatar names it from then on, so the focus stays there.
+  const joinGroup = useCallback(
+    (named?: Element) => {
+      setContinued((count) => count + 1);
+      if (named) returnAvatarFocus(named);
+      return (avatarFocus: Element | undefined) => {
+        setContinued((count) => count - 1);
+        if (avatarFocus) returnAvatarFocus(avatarFocus);
+      };
+    },
+    [returnAvatarFocus],
+  );
   // An intervening move of the focus wins.
   const takeAvatarFocus = useCallback(() => {
     const from = avatarFocusReturns.current;
@@ -492,10 +502,13 @@ function MessageRowContent({
     const active = document.activeElement;
     return !!from && (!active || active === document.body || active === from);
   }, []);
+  // Compact is a flat list: everyone's rows start at the left, with no own surface.
+  const flat = useMessageDensity() === "compact";
   useLayoutEffect(() => {
     if (!avatarReturns) return;
     // Work still joined draws the avatar, and takes the focus when it does.
-    if (!continued && takeAvatarFocus()) {
+    // In a flat list it draws none: the group's avatar is on its first row.
+    if ((flat || !continued) && takeAvatarFocus()) {
       const own = ownAvatar.current?.querySelector("button");
       own?.focus({ preventScroll: true });
       // A window in the background reports no focus, so the hold does not
@@ -506,9 +519,7 @@ function MessageRowContent({
       }
     }
     setAvatarReturns(false);
-  }, [avatarReturns, continued, takeAvatarFocus]);
-  // Compact is a flat list: everyone's rows start at the left, with no own surface.
-  const flat = useMessageDensity() === "compact";
+  }, [avatarReturns, continued, flat, takeAvatarFocus]);
   const pictureSize = useMessageAvatarSize();
   const resolveName = useChannelIdentityNames(references, row.channelId);
   const directory = useReferenceDirectory(references, participantProfiles);

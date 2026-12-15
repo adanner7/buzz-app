@@ -3218,7 +3218,7 @@ it("forwards replied agents and the stopped request to response accessories", ()
   }
 });
 
-it("stacks onto its author's work shown under it, and is whole again when that work leaves or moves", () => {
+it("stacks onto its author's work shown under it, and is whole again when that work leaves or moves", async () => {
   const subscribe = () => () => {};
   const channels = { channels: [], status: "ready" };
   const noTyping: never[] = [];
@@ -3248,12 +3248,18 @@ it("stacks onto its author's work shown under it, and is whole again when that w
     useEffect(() => {
       show = (...shown) => setWork(shown);
     }, []);
+    // As a row of its own, the work's portrait and name open its agent.
+    const agent = {
+      name: "Mic",
+      pubkey: authorId,
+      canOpenProfile: () => true,
+      openProfile: open,
+    };
     return (
       <>
         {earlier && (
           <AgentResponsePreview
-            name="Mic"
-            pubkey={authorId}
+            {...agent}
             continues={earlier}
             // The group ends with the last work that still shows.
             stackNext={work === "live"}
@@ -3262,7 +3268,7 @@ it("stacks onto its author's work shown under it, and is whole again when that w
           </AgentResponsePreview>
         )}
         {work && (
-          <AgentResponsePreview name="Mic" pubkey={authorId} continues={work}>
+          <AgentResponsePreview {...agent} continues={work}>
             Working
           </AgentResponsePreview>
         )}
@@ -3447,20 +3453,44 @@ it("stacks onto its author's work shown under it, and is whole again when that w
     act(() => show("live", "live"));
     expect(avatars()).toEqual([below()]);
     expect(below()).toHaveFocus();
-    // A branch summary under the message ends its group: the work is a row
-    // of its own, with its name, and the group's avatar is the message's own
-    // again, with the focus it had on the work.
-    view.rerender(
-      messageRow({
-        ...props,
-        branchSummary: <button type="button">View 1 reply</button>,
-      }),
-    );
+    // A branch summary under the message ends its group: each work is a row
+    // of its own, with its name and its portrait, and the group's avatar is
+    // the message's own again, with the focus it had on the work.
+    const summarised = messageRow({
+      ...props,
+      branchSummary: <button type="button">View 1 reply</button>,
+    });
+    view.rerender(summarised);
     expect(message()).not.toHaveAttribute("data-stack-next");
     expect(within(work()).getByText("Mic")).toBeVisible();
+    expect(
+      within(part("[data-message-avatar]")).getByRole("button"),
+    ).toHaveFocus();
+    // Without the summary the work joins the message again, and gives up
+    // what named it. Focus on either stays on the group's avatar.
+    for (const named of [
+      () => avatar(work()),
+      () => within(work()).getByRole("button", { name: "Mic" }),
+    ]) {
+      view.rerender(summarised);
+      act(() => named()?.focus());
+      view.rerender(messageRow(props));
+      expect(message()).toHaveAttribute("data-stack-next");
+      expect(avatars()).toEqual([below()]);
+      expect(below()).toHaveFocus();
+    }
+    // A flat list has the group's avatar on its first row, and none on the
+    // work: the focus goes to the message's own.
+    view.rerender(summarised);
+    await act(async () => {
+      document.documentElement.dataset.messageDensity = "compact";
+    });
+    act(() => avatar(work())?.focus());
+    view.rerender(messageRow(props));
     expect(avatars()).toEqual([avatar(message())]);
     expect(avatar(message())).toHaveFocus();
   } finally {
+    delete document.documentElement.dataset.messageDensity;
     view.unmount();
     if (showPopover) HTMLElement.prototype.showPopover = showPopover;
     else Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
