@@ -48,10 +48,10 @@ import {
 import {
   type Integration,
   latestIntegrationSources,
-  ownerLabel,
   useChannelNames,
-  useIdentityLabel,
+  useIdentities,
 } from "./integrations";
+import { IdentityName, OwnerName, RowAvatar } from "./IdentityName";
 import { MessageDataPreview } from "./MessageDataPreview";
 import { summarizePagerDutyFilter } from "./pagerduty-filter";
 import { parseSubscription, SUBSCRIPTION_TYPE } from "./subscriptions";
@@ -931,7 +931,7 @@ function IntegrationDetail({
     session,
     integration.agent,
   );
-  const name = useIdentityLabel(session, [
+  const identity = useIdentities(session, [
     integration.owner,
     integration.agent,
   ]);
@@ -963,8 +963,15 @@ function IntegrationDetail({
       <header className={styles.paneHeader}>
         <h3 className={styles.paneTitle}>{integration.name}</h3>
         <p className={styles.hint}>
-          {ownerLabel(session.viewer, integration.owner, name)} · source agent{" "}
-          {name(integration.agent, integration.name)}
+          <OwnerName
+            viewer={session.viewer}
+            owner={integration.owner}
+            identity={identity}
+          />{" "}
+          · source agent{" "}
+          <IdentityName
+            identity={identity(integration.agent, integration.name, true)}
+          />
         </p>
         {!owned && (
           <p className={styles.help}>
@@ -1230,9 +1237,9 @@ function Webhooks({
   const chosen =
     selected ?? sorted.find((entry) => listed.has(entry.agent))?.id;
   const current = sorted.find((entry) => entry.id === chosen);
-  const name = useIdentityLabel(
+  const identity = useIdentities(
     session,
-    sorted.map((entry) => entry.owner),
+    sorted.flatMap((entry) => [entry.owner, entry.agent]),
   );
 
   function updateSettings(id: string, saved: unknown) {
@@ -1327,12 +1334,20 @@ function Webhooks({
               <button
                 type="button"
                 className={styles.row}
+                data-avatar=""
                 aria-current={current === integration || undefined}
                 onClick={() => setSelected(integration.id)}
               >
+                <RowAvatar
+                  identity={identity(integration.agent, integration.name, true)}
+                />
                 <span className={styles.rowName}>{integration.name}</span>
                 <span className={styles.hint}>
-                  {ownerLabel(session.viewer, integration.owner, name)}
+                  <OwnerName
+                    viewer={session.viewer}
+                    owner={integration.owner}
+                    identity={identity}
+                  />
                 </span>
               </button>
             </li>

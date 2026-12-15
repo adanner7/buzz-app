@@ -19,7 +19,8 @@ import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { Select } from "../../shared/design-system/ui/Select";
 import { choices, FilterEditor } from "./FilterEditor";
 import { type GatewayHost, useGateway } from "./gateway";
-import { ownerLabel, useIdentityLabel, useIntegrations } from "./integrations";
+import { IdentityName, OwnerName, RowAvatar } from "./IdentityName";
+import { ownerLabel, useIdentities, useIntegrations } from "./integrations";
 import { summarizePagerDutyFilter } from "./pagerduty-filter";
 import {
   addMember,
@@ -115,10 +116,10 @@ function ChannelSubscriptions({
   ).filter(
     (entry) => !subscribed.has(entry.agent) && !archivedAgents.has(entry.agent),
   );
-  const name = useIdentityLabel(
-    session,
-    (integrations ?? []).flatMap((entry) => [entry.owner, entry.agent]),
-  );
+  const identity = useIdentities(session, [
+    ...subscriptions.map((entry) => entry.agent),
+    ...(integrations ?? []).map((entry) => entry.owner),
+  ]);
   const describe = (pubkey: string) =>
     integrations?.find((entry) => entry.agent === pubkey);
   const current =
@@ -283,15 +284,28 @@ function ChannelSubscriptions({
                   <button
                     type="button"
                     className={styles.row}
+                    data-avatar=""
                     aria-current={active || undefined}
                     disabled={!!busy}
                     onClick={() => setSelected(subscription.agent)}
                   >
+                    <RowAvatar
+                      identity={identity(
+                        subscription.agent,
+                        integration?.name,
+                        true,
+                      )}
+                    />
                     <span className={styles.rowName}>
                       {integration?.name ?? subscription.agent.slice(0, 8)}
                     </span>
                     <span className={styles.hint}>
-                      {ownerLabel(session.viewer, integration?.owner, name)} ·{" "}
+                      <OwnerName
+                        viewer={session.viewer}
+                        owner={integration?.owner}
+                        identity={identity}
+                      />{" "}
+                      ·{" "}
                       {summarizePagerDutyFilter(subscription.filter) ??
                         "custom expression"}
                     </span>
@@ -362,7 +376,7 @@ function ChannelSubscriptions({
                 groups={choices(
                   available.map((entry) => [
                     entry.agent,
-                    `${entry.name} (${ownerLabel(session.viewer, entry.owner, name)})`,
+                    `${entry.name} (${ownerLabel(session.viewer, entry.owner, identity)})`,
                   ]),
                 )}
                 onValueChange={setAgent}
@@ -379,9 +393,19 @@ function ChannelSubscriptions({
               {describe(current.agent)?.name ?? current.agent.slice(0, 8)}
             </h3>
             <p className={styles.hint}>
-              {ownerLabel(session.viewer, describe(current.agent)?.owner, name)}{" "}
+              <OwnerName
+                viewer={session.viewer}
+                owner={describe(current.agent)?.owner}
+                identity={identity}
+              />{" "}
               · source agent{" "}
-              {name(current.agent, describe(current.agent)?.name)}
+              <IdentityName
+                identity={identity(
+                  current.agent,
+                  describe(current.agent)?.name,
+                  true,
+                )}
+              />
             </p>
           </header>
         )}

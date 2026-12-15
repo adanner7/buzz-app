@@ -24,6 +24,13 @@ const knownProfiles = new Map([
   [OTHER_OWNER, { pubkey: OTHER_OWNER, name: "Rowan" }],
 ]);
 const ARCHIVED = "6".repeat(64);
+/** Text a reader sees: decorative avatars' initials are aria-hidden. */
+const shown = (element: Element | undefined) => {
+  const copy = element?.cloneNode(true) as Element | undefined;
+  for (const hidden of copy?.querySelectorAll('[aria-hidden="true"]') ?? [])
+    hidden.remove();
+  return copy?.textContent ?? "";
+};
 const CHANNEL = "5b0c3a52-9d6e-4f0a-8a51-1f6f0c2d7e11";
 
 type Revision = { id: string; content: string; tags: string[][] };
@@ -342,7 +349,7 @@ it("subscribes an integration, edits its filter, unsubscribes and subscribes aga
   expect(readRemote).toHaveBeenCalledWith([
     expect.objectContaining({ artifact: "history" }),
   ]);
-  expect(rows().map((row) => row.textContent)).toEqual([
+  expect(rows().map(shown)).toEqual([
     "PagerDuty prodYours · custom expression",
   ]);
   expect(rows()[0]?.getAttribute("aria-current")).toBe("true");

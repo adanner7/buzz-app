@@ -8,6 +8,7 @@ import {
 import { useIdentityNames } from "../../features/identity-names/react";
 import { useProfileGeneration } from "../../features/relay/react";
 import type { RelaySession } from "../../features/relay/session";
+import { avatarMedia } from "../../shared/avatar-source";
 import { abbreviatedPublicKey } from "../../shared/identity/public-key";
 import { INTEGRATION_SOURCE_TAG } from "./message-data";
 
@@ -81,15 +82,22 @@ const noSubscribe = () => () => {};
 const sortedKey = (ids: readonly (string | undefined)[]) =>
   [...new Set(ids.filter((id): id is string => !!id))].sort().join(",");
 
-/** Names identities the way the rest of the app does: the shared resolver,
- * falling back to the loaded profile name, the caller's fallback, then an
- * abbreviated npub. Reads
- * the profiles of `ids` that aren't loaded yet. */
-export function useIdentityLabel(
-  session: Pick<Session, "profiles" | "names">,
+export type Identity = Readonly<{
+  pubkey: string;
+  name: string;
+  picture: string | undefined;
+  agent: boolean;
+}>;
+
+/** Names and pictures identities the way the rest of the app does: names
+ * through the shared resolver, falling back to the loaded profile name, the
+ * caller's fallback, then an abbreviated npub; pictures from the loaded
+ * profile. Reads the profiles of `ids` that aren't loaded yet. */
+export function useIdentities(
+  session: Pick<Session, "profiles" | "names" | "media">,
   ids: readonly (string | undefined)[],
 ) {
-  const { profiles } = session;
+  const { profiles, media } = session;
   const key = sortedKey(ids);
   const generation = useProfileGeneration(profiles);
   useEffect(() => {
@@ -99,30 +107,36 @@ export function useIdentityLabel(
   const snapshot = useSyncExternalStore(profiles.subscribe, profiles.snapshot);
   const resolveName = useIdentityNames(session.names);
   return useCallback(
-    (pubkey: string, fallback?: string) => {
+    (pubkey: string, fallback?: string, agent?: boolean): Identity => {
       const profile = snapshot.get(pubkey);
-      return resolveName(
+      return {
         pubkey,
-        (!profile?.nameIsFallback && profile?.name) ||
-          fallback ||
-          (abbreviatedPublicKey(pubkey) ?? pubkey.slice(0, 8)),
-      );
+        name: resolveName(
+          pubkey,
+          (!profile?.nameIsFallback && profile?.name) ||
+            fallback ||
+            (abbreviatedPublicKey(pubkey) ?? pubkey.slice(0, 8)),
+        ),
+        picture: avatarMedia(profile?.picture, media) || undefined,
+        agent: agent ?? !!profile?.isAgent,
+      };
     },
-    [resolveName, snapshot],
+    [resolveName, snapshot, media],
   );
 }
 
-/** "Yours", "Owner <name>" or "Unknown owner" for an integration's owner. */
+/** "Yours", "Owner <name>" or "Unknown owner" for an integration's owner,
+ * where only text fits, such as a select option. */
 export const ownerLabel = (
   viewer: string | undefined,
   owner: string | undefined,
-  name: (pubkey: string) => string,
+  identity: (pubkey: string) => Identity,
 ) =>
   !owner
     ? "Unknown owner"
     : owner === viewer
       ? "Yours"
-      : `Owner ${name(owner)}`;
+      : `Owner ${identity(owner).name}`;
 
 /** Channel names from the channel store, including open channels the viewer
  * hasn't joined, which it looks up while mounted, as channel links do. Falls

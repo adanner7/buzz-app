@@ -39,6 +39,13 @@ const OTHER_OWNER = "4".repeat(64);
 const knownProfiles = new Map([
   [OTHER_OWNER, { pubkey: OTHER_OWNER, name: "Rowan" }],
 ]);
+/** Text a reader sees: decorative avatars' initials are aria-hidden. */
+const shown = (element: Element | undefined) => {
+  const copy = element?.cloneNode(true) as Element | undefined;
+  for (const hidden of copy?.querySelectorAll('[aria-hidden="true"]') ?? [])
+    hidden.remove();
+  return copy?.textContent ?? "";
+};
 const UNLISTED = `${"6".repeat(8)}-0000-4000-8000-000000000000`;
 const CREATED = `${"7".repeat(8)}-0000-4000-8000-000000000000`;
 const REMOVED = "8".repeat(64);
@@ -378,7 +385,7 @@ const pressHotkey = () => act(() => hotkey.fire());
 const listedRows = () =>
   within(integrations())
     .getAllByRole("button")
-    .map((row) => row.textContent)
+    .map(shown)
     .filter((name) => name !== "+ New webhook");
 const delivery = () =>
   screen.queryByText(/^Webhook (created|registered)$/)?.textContent ?? "";
@@ -919,7 +926,7 @@ it("lists gateway integrations and shows their webhook URLs and channels", async
     name: "2 integrations",
   });
   const rows = within(integrations()).getAllByRole("button");
-  expect(rows.map((row) => row.textContent)).toEqual([
+  expect(rows.map(shown)).toEqual([
     "DeploysYours",
     "PagerDuty prodYours",
   ]);
@@ -942,7 +949,13 @@ it("lists gateway integrations and shows their webhook URLs and channels", async
   expect(within(detail).getByRole("heading", { level: 3 }).textContent).toBe(
     "Deploys",
   );
-  expect(within(detail).getByText("Yours · source agent Deploys")).toBeTruthy();
+  expect(
+    within(detail).getByText(
+      (_, element) =>
+        element?.tagName === "P" &&
+        shown(element) === "Yours · source agent Deploys",
+    ),
+  ).toBeTruthy();
   const url = within(detail).getByRole<HTMLInputElement>("textbox", {
     name: "Webhook URL",
   });
@@ -1083,17 +1096,32 @@ it("lists other people's integrations read-only after yours and hides deleted an
     name: "3 integrations",
   });
   const rows = within(integrations()).getAllByRole("button");
-  expect(rows.map((row) => row.textContent)).toEqual([
+  expect(rows.map(shown)).toEqual([
     "PagerDuty prodYours",
     `AlertsOwner Rowan`,
     `DeploysOwner Rowan`,
+  ]);
+  // The source agent leads its row with a squircle avatar; its owner's round
+  // one sits beside their name.
+  expect(
+    [...must(rows[2]).querySelectorAll(".buzz-avatar")].map((avatar) => [
+      avatar.getAttribute("data-avatar-shape"),
+      avatar.textContent,
+    ]),
+  ).toEqual([
+    ["squircle", "D"],
+    ["circle", "R"],
   ]);
   expect(must(rows[0]).getAttribute("aria-current")).toBe("true");
 
   fireEvent.click(must(rows[2]));
   const detail = screen.getByRole("region", { name: "Integration detail" });
   expect(
-    within(detail).getByText("Owner Rowan · source agent Deploys"),
+    within(detail).getByText(
+      (_, element) =>
+        element?.tagName === "P" &&
+        shown(element) === "Owner Rowan · source agent Deploys",
+    ),
   ).toBeTruthy();
   expect(
     within(detail).getByText(
