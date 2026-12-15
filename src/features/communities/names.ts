@@ -99,7 +99,7 @@ function shortAddress(address: string) {
  * Switcher labels, one per membership id. A real name wins: this device's
  * name, the published one, or a joined name that isn't just the host.
  * Otherwise the row shows the address's first label, lowercase. Rows whose
- * short label would match another row's label show their full address.
+ * label would match another row's label show their full address instead.
  */
 export function communitySwitcherLabels(
   memberships: readonly Pick<
@@ -118,14 +118,14 @@ export function communitySwitcherLabels(
       ![address, address.replace(/:\d+$/, "")].includes(joined.toLowerCase())
         ? joined
         : undefined);
-    return { id: membership.id, address, label: named ?? short, named };
+    return { id: membership.id, address, label: named ?? short };
   });
   const counts = new Map<string, number>();
   for (const { label } of rows) counts.set(label, (counts.get(label) ?? 0) + 1);
   return new Map(
-    rows.map(({ id, address, label, named }) => [
+    rows.map(({ id, address, label }) => [
       id,
-      !named && (counts.get(label) ?? 0) > 1 ? address : label,
+      (counts.get(label) ?? 0) > 1 ? address : label,
     ]),
   );
 }

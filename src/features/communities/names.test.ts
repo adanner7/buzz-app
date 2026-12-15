@@ -247,6 +247,16 @@ it("labels switcher rows by name, else the address's first part, and spells out 
       name: "mobile.communities.buzz.xyz",
     },
     { id: "https://mobile.public.example", name: "mobile.public.example" },
+    {
+      id: "https://east.example",
+      name: "east.example",
+      publishedName: "Studio",
+    },
+    {
+      id: "https://west.example",
+      name: "west.example",
+      publishedName: "Studio",
+    },
   ]);
   expect([...labels.values()]).toEqual([
     "honeycomb",
@@ -254,5 +264,7 @@ it("labels switcher rows by name, else the address's first part, and spells out 
     "Garden Club",
     "mobile.communities.buzz.xyz",
     "mobile.public.example",
+    "east.example",
+    "west.example",
   ]);
 });
