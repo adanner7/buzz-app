@@ -66,7 +66,8 @@ export function ChannelHeaderIdentity({
   /** From `memberAccess`, so the name matches the dialog it opens. */
   access: ReturnType<typeof memberAccess>;
 }) {
-  // A temporary conversation always shows the time left after its name.
+  // A temporary conversation always shows a clock after its name, and its
+  // hint says how long is left.
   const archives = useArchiveCountdown(
     useHeaderChannel(session.channels, channelId, (channel) =>
       channel ? archiveDeadline(channel) : undefined,
@@ -77,7 +78,7 @@ export function ChannelHeaderIdentity({
     <SurfaceButton
       {...props}
       aria-label={`${access.label(name)}${detail ? `, ${detail}` : ""}${archives ? `. ${archives}` : ""}`}
-      title={detail ?? access.title}
+      title={archives ?? detail ?? access.title}
       aria-haspopup="dialog"
       className={styles.identity}
     >
@@ -102,12 +103,8 @@ export function ChannelHeaderIdentity({
           )}
         </span>
         {archives && (
-          <span
-            className={`${styles.archives} text-body-sm`}
-            data-channel-temporary=""
-          >
+          <span className={styles.archives} data-channel-temporary="">
             <ClockIcon size={16} />
-            {archives}
           </span>
         )}
       </span>
