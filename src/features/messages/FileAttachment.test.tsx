@@ -17,9 +17,14 @@ import {
   subscribeSavedDownloads,
 } from "./native-download";
 import { FileAttachment, formatFileSize } from "./FileAttachment";
+import { copyNativeImage } from "./native-image-copy";
 import { writeClipboardText } from "../../shared/clipboard";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
+  invoke: vi.fn(async () => undefined),
+}));
 vi.mock("./native-download", () => ({
   downloadNativeMedia: vi.fn(),
   openSavedDownload: vi.fn(),
@@ -315,6 +320,7 @@ it("holds the card's buttons and refuses presses from a copy's start until its c
 it.each([
   ["another card's copy", ["beta"]],
   ["a link copied elsewhere", ["link"]],
+  ["a native image copied", []],
   ["a selection copied from the page", []],
   ["its own card leaving", []],
 ])("drops a slow copy after %s", async (interruption, written) => {
@@ -341,6 +347,8 @@ it.each([
     fireEvent.copy(document.body);
   else if (interruption === "a link copied elsewhere")
     await writeClipboardText("link");
+  else if (interruption === "a native image copied")
+    await copyNativeImage("https://relay.test/image.png");
   else {
     render(
       card("beta.md", async () => "beta"),
