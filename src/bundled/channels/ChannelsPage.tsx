@@ -3897,6 +3897,7 @@ function ChannelWorkspace({
           session={queries}
           channelId={current.id}
           communities={communities}
+          membership={membership}
           // Routed Members is a navigation visit; without a navigator it is local.
           visit={!!navigator}
           close={() => setMembersOpen(false)}
