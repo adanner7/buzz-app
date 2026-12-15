@@ -107,7 +107,7 @@ function InviteSomeoneNew({
         )}
         {url && onManageLinks && (
           <div>
-            <Button variant="ghost" size="sm" onClick={onManageLinks}>
+            <Button variant="link" size="text" onClick={onManageLinks}>
               Manage invite links
             </Button>
           </div>

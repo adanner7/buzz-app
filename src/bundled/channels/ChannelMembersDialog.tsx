@@ -929,14 +929,20 @@ export function ChannelMembersDialog({
   const inviteScope = splitPartition(session.scope);
   const manageInviteLinks =
     navigator && inviteScope
-      ? () =>
+      ? () => {
+          // Retire this dialog's visit first, so Settings never opens beneath
+          // it and Back from Settings returns to the conversation. Settings
+          // owns focus from here.
+          openingDestination.current = true;
+          close();
           void navigator.open({
             version: 1,
             kind: "settings",
             section: MEMBERSHIP_SECTION,
             route: { version: 1, params: "links" },
             scope: inviteScope,
-          })
+          });
+        }
       : undefined;
   // Only the host's own channel picker offers community invites.
   const inviteCommunity =
@@ -2318,7 +2324,12 @@ export function ChannelMembersDialog({
     >
       <Button onClick={() => void copy()}>
         <span aria-live="polite">
-          {copyStatus === "Link copied" ? "Link copied" : "Copy link"}
+          {copyStatus === "Link copied"
+            ? "Link copied"
+            : // A channel's dialog can also hold a community invite link.
+              place === "channel" && !shareLink
+              ? "Copy channel link"
+              : "Copy link"}
         </span>
       </Button>
     </Tooltip>
