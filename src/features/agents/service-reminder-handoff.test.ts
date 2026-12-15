@@ -1318,3 +1318,210 @@ it("keeps a reminder running beside one that settles onto another copy's edit se
     await f.ctx.fiber.dispose();
   }
 });
+
+it.each([
+  ["its Interest paused", "resumes it with new instructions"],
+  ["turned off", "rearms it"],
+  ["its Interest paused", "resumes it while its record can't be read"],
+] as const)(
+  "runs a reminder this copy took as saved with %s once another copy that %s gives the agent back",
+  async (off, on) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const { disk: shared, open } = sharedFiles();
+    const paused = off === "its Interest paused";
+    let unreadable = false;
+    let failures = 0;
+    const store = open();
+    const b = await setup({
+      identities: [echo],
+      storage: {
+        ...store,
+        read: async (key) => {
+          if (key === record && unreadable) {
+            failures++;
+            throw new Error("unreadable");
+          }
+          return store.read(key);
+        },
+      },
+    });
+    await b.service.save(bot, {
+      attentionEnabled: true,
+      attention: {
+        "interest/default": { type: "interest", instructions: "v1" },
+        "watch/tick": timer,
+      } as never,
+    });
+    const a = await setup({
+      identities: [echo],
+      storage: open(),
+      extend: ({ native }) => native.claim.mockResolvedValue(false),
+    });
+    const bRuns = () =>
+      b.run.mock.calls.filter(([{ trigger }]) => trigger.type === "timer");
+    const hold = async (holder: Fixture, other: Fixture) => {
+      other.native.claim.mockResolvedValue(false);
+      holder.native.claim.mockResolvedValue(true);
+      await vi.advanceTimersByTimeAsync(3_000);
+    };
+    const turn = (back: boolean) =>
+      (paused
+        ? {
+            "interest/default": {
+              type: "interest",
+              instructions: back ? "v2" : "v1",
+              paused: !back,
+            },
+          }
+        : {
+            "watch/tick": back
+              ? { ...timer, armed_at: 1_090 }
+              : { ...timer, enabled: false },
+          }) as never;
+    try {
+      await vi.advanceTimersByTimeAsync(5_000);
+      await hold(a, b);
+      await a.service.save(bot, { attention: turn(false) });
+      await hold(b, a);
+      // Due at 1060, this copy finds it off as saved and takes it so.
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(bRuns()).toHaveLength(0);
+      const shown = b.service.find(bot)?.attention;
+      if (paused)
+        expect(shown?.["interest/default"]?.value).toMatchObject({
+          paused: true,
+        });
+      else
+        expect(shown?.["watch/tick"]?.value).toMatchObject({ enabled: false });
+      await hold(a, b);
+      await a.service.save(bot, { attention: turn(true) });
+      await vi.advanceTimersByTimeAsync(1_000);
+      unreadable = on === "resumes it while its record can't be read";
+      await hold(b, a);
+      const due = JSON.parse(shared.get(record) ?? "{}").timers["watch/tick"];
+      expect(due.nextDue).toBeGreaterThan(Date.now() / 1000);
+      if (unreadable) {
+        // Read again with backoff, still before the occurrence falls due.
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(failures).toBeGreaterThan(0);
+        expect(bRuns()).toHaveLength(0);
+        unreadable = false;
+      }
+      await vi.advanceTimersByTimeAsync(
+        Math.max(0, due.nextDue * 1000 - Date.now()) + 10_000,
+      );
+      expect(bRuns()).toHaveLength(1);
+      if (paused)
+        expect(
+          b.service.find(bot)?.attention["interest/default"]?.value,
+        ).toEqual({ type: "interest", instructions: "v2" });
+      expect(b.service.find(bot)?.timers["watch/tick"]).toMatchObject({
+        armedAt: due.armedAt,
+        used: due.used + 1,
+      });
+    } finally {
+      await a.ctx.fiber.dispose();
+      await b.ctx.fiber.dispose();
+    }
+  },
+);
+
+it.each(["turned off", "kept on", "left off"] as const)(
+  "runs a second reminder another copy %s while the first ran once a third copy rearms it and gives the agent back",
+  async (edit) => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    const { disk: shared, open } = sharedFiles();
+    const turn = gate();
+    const first = await setup({ identities: [echo], storage: open() });
+    const saved = () => JSON.parse(shared.get(record) ?? "{}");
+    const slugs = () =>
+      first.run.mock.calls.map(([{ trigger }]) =>
+        trigger.type === "timer" ? trigger.slug : trigger.type,
+      );
+    const enabled = edit === "kept on";
+    try {
+      first.run.mockImplementation(async ({ trigger }) => {
+        if (trigger.type === "timer") await turn.promise;
+      });
+      await first.service.save(bot, {
+        attentionEnabled: true,
+        attention: {
+          "watch/a": { ...timer, interval_secs: 180, armed_at: 880 },
+          "watch/b": { ...timer, interval_secs: 90 },
+        } as never,
+      });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.waitFor(() => expect(first.run).toHaveBeenCalledOnce());
+      const editor = await setup({
+        identities: [echo],
+        storage: open(),
+        extend: ({ native }) => native.claim.mockResolvedValue(false),
+      });
+      try {
+        await editor.service.save(bot, {
+          attention: {
+            "watch/b": { ...timer, interval_secs: 90, enabled },
+          } as never,
+        });
+      } finally {
+        await editor.ctx.fiber.dispose();
+      }
+      // A settles onto the edit and keeps it.
+      turn.resolve();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(
+        first.service.find(bot)?.attention["watch/b"]?.value,
+      ).toMatchObject({ enabled });
+      const other = await setup({
+        identities: [echo],
+        storage: open(),
+        extend: ({ native }) => native.claim.mockResolvedValue(false),
+      });
+      try {
+        const hold = async (holder: Fixture, previous: Fixture) => {
+          const asked = [previous, holder].map(
+            ({ native }) => native.claim.mock.calls.length,
+          );
+          previous.native.claim.mockResolvedValue(false);
+          holder.native.claim.mockResolvedValue(true);
+          await vi.advanceTimersByTimeAsync(15_000);
+          expect(previous.native.claim.mock.calls.length).toBeGreaterThan(
+            asked[0] ?? 0,
+          );
+          expect(holder.native.claim.mock.calls.length).toBeGreaterThan(
+            asked[1] ?? 0,
+          );
+        };
+        await hold(other, first);
+        if (edit !== "left off")
+          await other.service.save(bot, {
+            attention: {
+              "watch/b": { ...timer, interval_secs: 90, armed_at: 1_090 },
+            } as never,
+          });
+        await vi.advanceTimersByTimeAsync(1_000);
+        await hold(first, other);
+        const due = saved().timers["watch/b"];
+        await vi.advanceTimersByTimeAsync(
+          Math.max(0, (due?.nextDue ?? 0) * 1000 - Date.now()) + 10_000,
+        );
+        expect(other.run).not.toHaveBeenCalled();
+        if (edit === "left off") {
+          expect(slugs()).toEqual(["watch/a"]);
+          expect(saved().attention["watch/b"].value.enabled).toBe(false);
+        } else {
+          expect(slugs()).toEqual(["watch/a", "watch/b"]);
+          expect(saved().timers["watch/b"]).toMatchObject({
+            armedAt: 1_090,
+            used: due.used + 1,
+          });
+        }
+      } finally {
+        await other.ctx.fiber.dispose();
+      }
+    } finally {
+      turn.resolve();
+      await first.ctx.fiber.dispose();
+    }
+  },
+);

@@ -887,6 +887,15 @@ export class AgentRunners {
     string,
     { due: TimerState; skipped: boolean }
   >();
+  /** Timers off here, turned off or under a paused Interest, by agent and
+   * slug, with the custody this copy last read them as saved under. This
+   * copy may have taken one off as saved, and another copy may turn it back
+   * on while it holds the agent, so each is read again once this copy holds
+   * it again; a failed read is retried after `after`. */
+  private readonly offAsSaved = new Map<
+    string,
+    { custody: number | undefined; after: number; delay: number }
+  >();
   /** A timer occurrence whose turn failed to start, retried after `after`. */
   private readonly timerHandoffRetry = new WeakMap<
     AttentionObject,
@@ -3663,12 +3672,15 @@ export class AgentRunners {
       | undefined;
     for (const object of Object.values(agent.attention)) {
       const timer = object.value;
+      if (timer.type !== "timer") continue;
       if (
-        timer.type !== "timer" ||
         !timer.enabled ||
         interestPaused(agent.attention, timer.interest_id)
-      )
+      ) {
+        this.readOffAgain(agent.key, object.slug, timer, timers, now);
         continue;
+      }
+      this.offAsSaved.delete(putBackKey(agent.key, object.slug));
       const saved = timers[object.slug];
       const state = timerState(timer, saved, now);
       if (state !== saved)
@@ -3741,6 +3753,42 @@ export class AgentRunners {
   /** Whether the occurrence due now waits out its own failed start, or an
    * earlier one still to be put back; a later occurrence, as after a cancel,
    * starts on time. */
+  /** Reads a timer that is off here as saved, once each time this copy holds
+   * the agent again, as another copy may have turned it back on since;
+   * nothing runs until it is taken on. */
+  private readOffAgain(
+    key: AgentKey,
+    slug: string,
+    timer: TimerWatch,
+    timers: Readonly<Record<string, TimerState>>,
+    now: number,
+  ) {
+    const entry = this.offAsSaved.get(putBackKey(key, slug));
+    const custody = this.custodyGeneration(key);
+    if (entry && (entry.custody === custody || now < entry.after)) return;
+    const delay = entry?.delay ?? 5;
+    this.offAsSaved.set(putBackKey(key, slug), { custody, after: 0, delay });
+    void Promise.resolve(
+      this.host.adoptSavedTimer?.(
+        key,
+        slug,
+        timers[slug] ?? timerState(timer, undefined, now),
+      ),
+    ).then(
+      (adopted) => {
+        if (adopted) this.wake(key);
+      },
+      (error) => {
+        console.warn("Reminder was not read again", error);
+        this.offAsSaved.set(putBackKey(key, slug), {
+          custody: entry?.custody,
+          after: seconds() + delay,
+          delay: Math.min(300, delay * 2),
+        });
+        this.wake(key);
+      },
+    );
+  }
   private retryWaits(
     key: AgentKey,
     object: AttentionObject,
