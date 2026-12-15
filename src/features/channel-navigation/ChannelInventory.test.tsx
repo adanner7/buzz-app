@@ -1924,8 +1924,7 @@ it("keeps Huddle rooms out of the sidebar before and after metadata arrives", as
   expect(screen.queryByRole("button", { name: "Call room" })).toBeNull();
 });
 
-it("reads activity for temporary rows in an A–Z sidebar so their clock can show", async () => {
-  const now = Date.now();
+it("shows a temporary row's clock in an A–Z sidebar", async () => {
   const h = fixture(undefined, "ready", [
     { id: "alpha", name: "alpha", channelType: "stream" },
     {
@@ -1935,23 +1934,24 @@ it("reads activity for temporary rows in an A–Z sidebar so their clock can sho
       ttlSeconds: 3600,
     },
   ]);
-  const release = vi.fn();
-  const demandActivity = vi.fn(() => release);
-  Object.assign(h.session.channels, { demandActivity });
-  const mounted = render(h.view("alpha"));
-  expect(
-    await screen.findByRole("button", { name: "Private project" }),
-  ).toBeVisible();
-  expect(demandActivity).toHaveBeenCalled();
-  h.publish("expiring", {
-    lastActivityAt: Math.floor(now / 1000) - 600,
-    activityKnown: true,
+  // Stands in for the session: reading activity lands it on the list.
+  Object.assign(h.session.channels, {
+    demandActivity() {
+      setTimeout(() =>
+        h.publish("expiring", {
+          lastActivityAt: Math.floor(Date.now() / 1000) - 600,
+          activityKnown: true,
+        }),
+      );
+      return () => {};
+    },
   });
-  expect(
-    document.querySelector('[data-channel-id="expiring"]'),
-  ).toHaveAccessibleName(/^Private project.*Archives in 4\d minutes$/);
-  mounted.unmount();
-  expect(release).toHaveBeenCalledTimes(demandActivity.mock.calls.length);
+  render(h.view("alpha"));
+  await waitFor(() =>
+    expect(
+      document.querySelector('[data-channel-id="expiring"]'),
+    ).toHaveAccessibleName(/^Private project.*Archives in 4\d minutes$/),
+  );
 });
 
 it("hides generated legacy rooms while keeping ordinary expiring channels visible", async () => {

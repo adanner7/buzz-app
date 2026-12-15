@@ -8,6 +8,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Profiler, type ReactNode } from "react";
@@ -20,6 +21,7 @@ import type { PresenceStatus } from "../../features/presence/presence";
 import { ChannelSidebarItem } from "./ChannelSidebarItem";
 import { ChannelHeaderIdentity, memberAccess } from "./ChannelHeaderIdentity";
 import { UnreadBadge } from "./UnreadBadge";
+import { SidebarCardDisplayContext } from "./SidebarCardDisplay";
 import { createSidebarPreferencesStore } from "../../features/relay/sidebar-preferences-store";
 import type { SidebarPreferences } from "../../features/relay/sidebar-preferences";
 
@@ -51,7 +53,8 @@ function owner(profiles = new Map<string, Profile>()) {
     items: [],
     freshness: "unknown",
   };
-  const channelListeners = new Set<() => void>();
+  // Like the session: `traffic: false` listeners skip activity-only changes.
+  const channelListeners = new Map<() => void, boolean>();
   let channelList = {
     status: "ready",
     channels: [] as readonly ChannelSummary[],
@@ -60,8 +63,11 @@ function owner(profiles = new Map<string, Profile>()) {
     channels: {
       prepare: vi.fn(),
       list: () => channelList,
-      subscribeList: (listener: () => void) => {
-        channelListeners.add(listener);
+      subscribeList: (
+        listener: () => void,
+        options?: { traffic?: boolean },
+      ) => {
+        channelListeners.set(listener, options?.traffic !== false);
         return () => channelListeners.delete(listener);
       },
     },
@@ -133,9 +139,11 @@ function owner(profiles = new Map<string, Profile>()) {
       snapshot = { ...snapshot, manual: "local-only" };
       for (const listener of listeners) listener();
     },
-    channels(channels: readonly ChannelSummary[]) {
+    /** `activity`: only activity times changed, as a new message does. */
+    channels(channels: readonly ChannelSummary[], activity = false) {
       channelList = { ...channelList, channels };
-      for (const listener of channelListeners) listener();
+      for (const [listener, traffic] of channelListeners)
+        if (traffic || !activity) listener();
     },
     unread(count: number, attentionCount = 0, row?: UnreadSnapshot["row"]) {
       snapshot = {
@@ -627,7 +635,7 @@ it("shows a temporary channel's clock once cleanup is three days away and yields
     const view = render(
       <ChannelSidebarItem {...itemProps(state.session, false, temporary)} />,
     );
-    expect(document.querySelector("[data-channel-temporary]")).toBeNull();
+    expect(view.container.querySelector("[data-channel-temporary]")).toBeNull();
     // The conversation header always says how long is left.
     state.channels([temporary]);
     const noAgents = { identities: [] };
@@ -647,13 +655,20 @@ it("shows a temporary channel's clock once cleanup is three days away and yields
         access={memberAccess(temporary)}
       />,
     );
-    expect(
-      header.getByRole("button", { name: /Archives in 30 days$/ }),
-    ).toBeVisible();
-    header.unmount();
+    const headerButton = header.getByRole("button", {
+      name: /Archives in 30 days$/,
+    });
+    expect(headerButton).toBeVisible();
+    // An archived channel has nothing left to count down; unarchiving restores it.
+    act(() => state.channels([{ ...temporary, archived: true }]));
+    expect(headerButton).toHaveAccessibleName("Manage members of Alpha");
+    act(() => state.channels([temporary]));
+    expect(headerButton).toHaveAccessibleName(/Archives in 30 days$/);
     // The window opens without a reload or new activity.
     act(() => vi.advanceTimersByTime(27 * 86_400_000));
-    const marker = screen.getByRole("img", { name: "Archives in 3 days" });
+    const marker = within(view.container).getByRole("img", {
+      name: "Archives in 3 days",
+    });
     // The row's accessible name follows the countdown, not only its hint.
     act(() => vi.advanceTimersByTime(3_600_000));
     expect(marker).toHaveAccessibleName("Archives in 2 days");
@@ -666,21 +681,97 @@ it("shows a temporary channel's clock once cleanup is three days away and yields
       <ChannelSidebarItem {...itemProps(state.session, true, temporary)} />,
     );
     expect(document.querySelector("[data-channel-working]")).not.toBeNull();
-    expect(document.querySelector("[data-channel-temporary]")).toBeNull();
+    expect(view.container.querySelector("[data-channel-temporary]")).toBeNull();
     view.rerender(
       <ChannelSidebarItem {...itemProps(state.session, false, temporary)} />,
     );
-    expect(document.querySelector("[data-channel-temporary]")).not.toBeNull();
-    // New activity restarts the lifetime, so the clock goes away.
+    expect(
+      view.container.querySelector("[data-channel-temporary]"),
+    ).not.toBeNull();
+    expect(headerButton).toHaveAccessibleName(/Archives in 2 days$/);
+    // New activity restarts the lifetime: the sidebar clock goes away and the
+    // open header counts from the new message.
     act(() =>
-      state.channels([
-        { ...temporary, lastActivityAt: lastActivityAt + 27 * 86_400 },
-      ]),
+      state.channels(
+        [{ ...temporary, lastActivityAt: lastActivityAt + 27 * 86_400 }],
+        true,
+      ),
     );
-    expect(document.querySelector("[data-channel-temporary]")).toBeNull();
+    expect(view.container.querySelector("[data-channel-temporary]")).toBeNull();
+    expect(headerButton).toHaveAccessibleName(/Archives in 29 days$/);
+    header.unmount();
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("names a temporary tile's time left in its hint", async () => {
+  const state = owner();
+  const temporary: ChannelSummary = {
+    id: "alpha",
+    name: "Alpha",
+    channelType: "stream",
+    ttlSeconds: 3 * 3600,
+    lastActivityAt: Math.floor(Date.now() / 1000),
+    activityKnown: true,
+  };
+  act(() => state.channels([temporary]));
+  render(
+    <SidebarCardDisplayContext.Provider value="icons">
+      <ChannelSidebarItem {...itemProps(state.session, false, temporary)} />
+    </SidebarCardDisplayContext.Provider>,
+  );
+  await userEvent
+    .setup()
+    .hover(document.querySelector('[data-channel-id="alpha"]') as HTMLElement);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    "Alpha · Archives in 2 hours",
+  );
+});
+
+it("counts down in an open header even when nothing else reads activity", async () => {
+  const state = owner();
+  const temporary: ChannelSummary = {
+    id: "alpha",
+    name: "Alpha",
+    channelType: "stream",
+    ttlSeconds: 3 * 3600,
+  };
+  // Stands in for the session: reading activity lands it on the list.
+  Object.assign(state.session.channels, {
+    demandActivity: () => {
+      queueMicrotask(() =>
+        act(() =>
+          state.channels([
+            {
+              ...temporary,
+              lastActivityAt: Math.floor(Date.now() / 1000),
+              activityKnown: true,
+            },
+          ]),
+        ),
+      );
+      return () => {};
+    },
+  });
+  act(() => state.channels([temporary]));
+  const noAgents = { identities: [] };
+  render(
+    <ChannelHeaderIdentity
+      session={
+        {
+          ...state.session,
+          agentChoices: { snapshot: () => noAgents, subscribe: () => () => {} },
+        } as unknown as RelaySession
+      }
+      channelId="alpha"
+      name="Alpha"
+      access={memberAccess(temporary)}
+    />,
+  );
+  expect(
+    await screen.findByRole("button", { name: /Archives in 2 hours$/ }),
+  ).toBeVisible();
 });
 
 it("keeps a short-lived chat's countdown current for keyboard users", () => {

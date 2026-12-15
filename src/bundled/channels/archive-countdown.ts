@@ -7,17 +7,21 @@ const DAY_MS = 24 * HOUR_MS;
 export const ARCHIVE_WARNING_MS = 3 * DAY_MS;
 
 /**
- * When the relay will archive a temporary channel, in ms, as far as this client
- * can tell: its lifetime after the last activity (or creation), but never
- * before the deadline the relay last signed, which it resets when the lifetime
- * changes or the channel is unarchived. The relay also restarts the lifetime on
- * activity the client doesn't count, such as agents-only messages, so this can
- * be earlier than the relay's deadline, never later. Unknown until activity has
- * been read, so a loading list never shows every old channel as about to
- * archive.
+ * When the relay will archive a temporary channel, in ms: an estimate. It is
+ * the lifetime after the last activity (or creation), but not before the
+ * deadline the relay last signed, which it resets when the lifetime changes or
+ * the channel is unarchived. The relay restarts the lifetime on activity the
+ * client doesn't count, such as agents-only messages, and from its own clock
+ * rather than the sender's, so the real deadline can differ either way.
+ * Unknown until activity has been read, so a loading list never shows every
+ * old channel as about to archive, and for an archived channel.
  */
 export function archiveDeadline(channel: ChannelSummary): number | undefined {
-  if (channel.ttlSeconds === undefined || !channel.activityKnown)
+  if (
+    channel.ttlSeconds === undefined ||
+    channel.archived ||
+    !channel.activityKnown
+  )
     return undefined;
   const since = channel.lastActivityAt ?? channel.createdAt;
   const fromActivity =

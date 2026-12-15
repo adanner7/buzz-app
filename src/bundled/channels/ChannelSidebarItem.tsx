@@ -299,6 +299,16 @@ function ChannelSidebarItemCore({
         ) : undefined
       }
       tooltip={dmAgentsLabel}
+      tileDetail={
+        tiled &&
+        channel.ttlSeconds !== undefined && (
+          <TemporaryCountdown
+            session={session}
+            channel={channel}
+            prefix=" · "
+          />
+        )
+      }
       menuAction={menuAction}
       rowActionKind={rowActionKind}
       actionMenuOpen={actionsMenuOpen}
@@ -571,6 +581,26 @@ function ContributedChannelRow({
   );
 }
 
+/** The temporary clock's label, as text, for a tile's name hint. */
+function TemporaryCountdown({
+  session,
+  channel,
+  prefix,
+}: {
+  session: RelaySession;
+  channel: ChannelSummary;
+  prefix: string;
+}) {
+  const label = useTemporaryCountdown(session, channel);
+  return label ? `${prefix}${label}` : null;
+}
+
+function useTemporaryCountdown(session: RelaySession, channel: ChannelSummary) {
+  return useArchiveCountdown(
+    archiveDeadline(useLiveChannelSummary(session.channels, channel)),
+  );
+}
+
 /** Quiet warning that cleanup is near; the working badge takes the trailing
  * slot while agents work. Its hint and accessible name share one label that
  * stays current as time passes. */
@@ -581,9 +611,7 @@ function TemporaryMarker({
   session: RelaySession;
   channel: ChannelSummary;
 }) {
-  const label = useArchiveCountdown(
-    archiveDeadline(useLiveChannelSummary(session.channels, channel)),
-  );
+  const label = useTemporaryCountdown(session, channel);
   if (!label) return null;
   return (
     <Tooltip content={label}>

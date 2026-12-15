@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { useEffect, type ComponentProps } from "react";
 import type { ChannelSummary } from "../../features/relay/contracts";
 import type { RelaySession } from "../../features/relay/session";
 import { useHeaderChannel } from "../../features/relay/listed-channel";
@@ -67,18 +67,33 @@ export function ChannelHeaderIdentity({
   access: ReturnType<typeof memberAccess>;
 }) {
   // A temporary conversation always shows a clock after its name, and its
-  // hint says how long is left.
+  // hint says how long is left. The deadline follows live activity.
   const archives = useArchiveCountdown(
-    useHeaderChannel(session.channels, channelId, (channel) =>
-      channel ? archiveDeadline(channel) : undefined,
+    useHeaderChannel(
+      session.channels,
+      channelId,
+      (channel) => (channel ? archiveDeadline(channel) : undefined),
+      true,
     ),
     Number.POSITIVE_INFINITY,
   );
+  // The deadline counts from activity, which the sidebar may not be reading:
+  // the conversation can be hidden from it, or every card sorted A–Z.
+  const temporary = useHeaderChannel(
+    session.channels,
+    channelId,
+    (channel) => channel?.ttlSeconds !== undefined && !channel.archived,
+  );
+  const channels = session.channels;
+  useEffect(() => {
+    if (temporary) return channels.demandActivity?.();
+  }, [temporary, channels]);
+  const hint = detail ?? access.title;
   return (
     <SurfaceButton
       {...props}
       aria-label={`${access.label(name)}${detail ? `, ${detail}` : ""}${archives ? `. ${archives}` : ""}`}
-      title={archives ?? detail ?? access.title}
+      title={archives ? `${hint} · ${archives}` : hint}
       aria-haspopup="dialog"
       className={styles.identity}
     >

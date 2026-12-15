@@ -45,6 +45,14 @@ describe("archiveDeadline", () => {
     ).toBe((9_000 + 7 * 86_400) * 1000);
   });
 
+  it("is unknown for archived channels", () => {
+    expect(
+      archiveDeadline(
+        channel({ ttlSeconds: 3600, lastActivityAt: 100, archived: true }),
+      ),
+    ).toBeUndefined();
+  });
+
   it("is unknown for ongoing channels and until activity has been read", () => {
     expect(archiveDeadline(channel({ createdAt: 100 }))).toBeUndefined();
     expect(
