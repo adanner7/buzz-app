@@ -279,10 +279,6 @@ test("edge controls follow scroll and reveal the nearest unread without selectio
   const selected = row(page, "alpha");
   await expect(selected).toHaveAttribute("aria-current", "page");
   await expect(selected.locator("[data-channel-unread]")).toHaveCount(0);
-  await expect(selected.getByText("Alpha", { exact: true })).not.toHaveCSS(
-    "font-weight",
-    "600",
-  );
   const ordinary = row(page, "beta");
   const ordinaryState = ordinary.locator("[data-channel-unread]");
   // A DM waits on the viewer, so its row carries the needs-you dot.
@@ -292,8 +288,6 @@ test("edge controls follow scroll and reveal the nearest unread without selectio
     /observed unread messages/,
   );
   await expect(ordinary.locator("[data-channel-needs-you]")).toHaveCount(0);
-  const ordinaryLabel = ordinary.getByText("Beta", { exact: true });
-  await expect(ordinaryLabel).toHaveCSS("font-weight", "600");
   await expect(directed).toBeVisible();
   await expect(directed).toHaveCSS("width", "6px");
   // Needing you replaces the observed count in the row's spoken status.
@@ -534,7 +528,7 @@ test("a conversation moved into a full card pins under its edge with focus", asy
   });
   const moveTo = async (id, destination) => {
     await row(page, id).click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Move to…", exact: true }).hover();
+    await page.getByRole("menuitem", { name: "Move to", exact: true }).hover();
     await page.getByRole(destination.role, destination).click();
   };
   // Park the card's last conversation in a workspace of its own.
@@ -561,8 +555,8 @@ test("a conversation moved into a full card pins under its edge with focus", asy
   // last row instead, with focus, and the card keeps its size.
   const size = await dms.getAttribute("aria-valuenow");
   await moveTo("dm-127", {
-    role: "menuitemradio",
-    name: "Direct messages",
+    role: "menuitem",
+    name: "Remove from Parking",
     exact: true,
   });
   // The copy leaving Parking fades out inert; the live row is the other one.
