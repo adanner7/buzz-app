@@ -1176,7 +1176,7 @@ dependencies = [
  "hex",
  "iroh",
  "mesh-llm-embedded-runtime",
- "mesh-llm-events",
+ "mesh-llm-events 0.81.0",
  "mesh-llm-host-runtime",
  "mesh-llm-system",
  "nostr",
@@ -5063,7 +5063,7 @@ dependencies = [
  "chrono",
  "dirs 6.0.0",
  "mesh-llm-build-info",
- "mesh-llm-events",
+ "mesh-llm-events 0.79.0",
  "reqwest",
  "serde",
  "serde_json",
@@ -5132,7 +5132,7 @@ dependencies = [
  "anyhow",
  "http",
  "httparse",
- "mesh-llm-events",
+ "mesh-llm-events 0.79.0",
  "serde",
  "serde_json",
  "tokio",
@@ -5160,7 +5160,26 @@ dependencies = [
  "ratatui",
  "serde",
  "serde_json",
- "skippy-events",
+ "skippy-events 0.79.0",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "mesh-llm-events"
+version = "0.81.0"
+source = "git+https://github.com/Mesh-LLM/mesh-llm.git?rev=fc2fb2b9566d0d10bc10d862d340356186d39255#fc2fb2b9566d0d10bc10d862d340356186d39255"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "crossterm",
+ "libc",
+ "ratatui",
+ "same-file",
+ "serde",
+ "serde_json",
+ "skippy-events 0.80.16",
  "tracing",
  "uuid",
 ]
@@ -5193,7 +5212,7 @@ dependencies = [
  "mesh-llm-client",
  "mesh-llm-config",
  "mesh-llm-control-api",
- "mesh-llm-events",
+ "mesh-llm-events 0.79.0",
  "mesh-llm-identity",
  "mesh-llm-log-store",
  "mesh-llm-membership",
@@ -5230,7 +5249,7 @@ dependencies = [
  "skippy-cache",
  "skippy-commands",
  "skippy-coordinator",
- "skippy-events",
+ "skippy-events 0.79.0",
  "skippy-ffi",
  "skippy-guardrails",
  "skippy-hf-hub",
@@ -5294,7 +5313,7 @@ dependencies = [
  "chrono",
  "data-encoding",
  "hex",
- "mesh-llm-events",
+ "mesh-llm-events 0.79.0",
  "rusqlite",
  "serde",
  "serde_json",
@@ -5452,7 +5471,7 @@ dependencies = [
  "anyhow",
  "dirs 6.0.0",
  "mesh-llm-config",
- "mesh-llm-events",
+ "mesh-llm-events 0.79.0",
  "serde_json",
  "sha2 0.11.3",
  "skippy-api",
@@ -5480,7 +5499,7 @@ dependencies = [
  "libc",
  "libloading 0.9.0",
  "mesh-llm-build-info",
- "mesh-llm-events",
+ "mesh-llm-events 0.79.0",
  "mesh-llm-release-footer",
  "mesh-llm-types",
  "reqwest",
@@ -9417,7 +9436,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "skippy-api",
- "skippy-events",
+ "skippy-events 0.79.0",
  "skippy-hardware-profile",
  "skippy-hf-hub",
  "skippy-model-artifact",
@@ -9458,6 +9477,16 @@ dependencies = [
 name = "skippy-events"
 version = "0.79.0"
 source = "git+https://github.com/Mesh-LLM/mesh-llm.git?rev=e8c9e7fba8bf88b3fa65a4187862d1147dce372c#e8c9e7fba8bf88b3fa65a4187862d1147dce372c"
+dependencies = [
+ "serde",
+ "uuid",
+]
+
+[[package]]
+name = "skippy-events"
+version = "0.80.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c62928b4db72a015a9f9f3e4447c950285e00c2648e1b62512fe8618338f4393"
 dependencies = [
  "serde",
  "uuid",
@@ -9545,7 +9574,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "skippy-events",
+ "skippy-events 0.79.0",
  "skippy-guardrails",
  "tokio",
  "tracing",
@@ -9762,7 +9791,7 @@ dependencies = [
  "sha2 0.11.3",
  "skippy-cache",
  "skippy-config",
- "skippy-events",
+ "skippy-events 0.79.0",
  "skippy-hardware-profile",
  "skippy-inference-api",
  "skippy-metrics",
