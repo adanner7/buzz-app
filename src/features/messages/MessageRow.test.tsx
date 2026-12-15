@@ -4,11 +4,13 @@ import {
   REPLY_CORRELATION_MS,
 } from "../agents/local-activity";
 import {
+  Activity,
   Profiler,
   StrictMode,
   useEffect,
   useState,
   type ComponentProps,
+  type ReactNode,
 } from "react";
 import { ExpandedActivityGroupContext } from "./ActivityDisclosure";
 import { schnorr } from "@noble/curves/secp256k1.js";
@@ -3489,6 +3491,27 @@ it("stacks onto its author's work shown under it, and is whole again when that w
     view.rerender(messageRow(props));
     expect(avatars()).toEqual([avatar(message())]);
     expect(avatar(message())).toHaveFocus();
+    // A hidden page keeps its rows, and work that joins there joins when the
+    // page shows. The focus that was on its name as the page hid went with
+    // the page, so the avatar takes none.
+    await act(async () => {
+      delete document.documentElement.dataset.messageDensity;
+    });
+    const page = (mode: "visible" | "hidden", shown: ReactNode) => (
+      <Activity mode={mode}>{shown}</Activity>
+    );
+    view.rerender(page("visible", summarised));
+    act(() => show("live"));
+    const name = within(work()).getByRole("button", { name: "Mic" });
+    act(() => name.focus());
+    view.rerender(page("hidden", summarised));
+    // A browser takes the focus from a control that is no longer displayed.
+    await act(async () => name.blur());
+    view.rerender(page("hidden", messageRow(props)));
+    view.rerender(page("visible", messageRow(props)));
+    expect(message()).toHaveAttribute("data-stack-next");
+    expect(avatars()).toEqual([below()]);
+    expect(document.body).toHaveFocus();
   } finally {
     delete document.documentElement.dataset.messageDensity;
     view.unmount();

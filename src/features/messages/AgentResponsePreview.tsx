@@ -102,7 +102,14 @@ export function AgentResponsePreview({
     if (!node) return;
     return () => {
       const focused = node.ownerDocument.activeElement;
-      if (focused && node.contains(focused)) namedFocus.current = focused;
+      if (!focused || !node.contains(focused)) return;
+      namedFocus.current = focused;
+      // Only a join in the commit that removed them takes that focus, and
+      // that commit ends with this task. A hidden page detaches them too,
+      // and joins when it shows, long after that focus has gone.
+      queueMicrotask(() => {
+        if (namedFocus.current === focused) namedFocus.current = undefined;
+      });
     };
   }, []);
   const join = continues === "live" ? group?.join : undefined;
@@ -130,10 +137,6 @@ export function AgentResponsePreview({
       setEnds(false);
     };
   }, [join, stackNext]);
-  // Only a join in the commit that removed them takes that focus.
-  useLayoutEffect(() => {
-    namedFocus.current = undefined;
-  });
   // Bubbles end a group with its avatar: the row's own, which this preview
   // draws while it is joined as the group's last row. A row that holds its
   // avatar for the focus on it keeps it, and gives it up in the render that
