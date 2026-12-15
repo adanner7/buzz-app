@@ -14,6 +14,8 @@ import {
   Children,
   forwardRef,
   useImperativeHandle,
+  useMemo,
+  useState,
   type ReactElement,
   type ReactNode,
 } from "react";
@@ -173,10 +175,78 @@ function makeWindow(
   };
 }
 
+function HarnessView({
+  session,
+  rows,
+  winOverrides,
+  withTaskMark,
+  onMarkActivated,
+}: {
+  session: ReturnType<typeof createRelaySession>["session"];
+  rows: readonly ChannelMessage[];
+  winOverrides?: Partial<ChannelWindow> | undefined;
+  withTaskMark?: boolean | undefined;
+  onMarkActivated?: ((message: ChannelMessage) => void) | undefined;
+}) {
+  const [opened, setOpened] = useState<string>();
+  const [openThreadRootId, setOpenThreadRootId] = useState<string>();
+  const extensions = useMemo<ConversationExtensions>(() => {
+    const entries: readonly Contribution<GutterMark>[] = withTaskMark
+      ? [
+          {
+            id: "task",
+            key: "example/task",
+            pluginId: "example",
+            revision: "one",
+            title: "Task",
+            matches: (row) => row.content.startsWith("Task:"),
+            badge: SubtaskIcon,
+            open: (message) => {
+              onMarkActivated?.(message);
+              if (!message.content.startsWith("Task:")) return false;
+              setOpenThreadRootId(undefined);
+              setOpened(`Opened task ${message.id}`);
+              return true;
+            },
+          },
+        ]
+      : [];
+    const none = [] as const;
+    const empty = { snapshot: () => none, subscribe: () => () => {} };
+    return {
+      inline: empty,
+      tools: empty,
+      gutterMarks: { snapshot: () => entries, subscribe: () => () => {} },
+    };
+  }, [withTaskMark, onMarkActivated]);
+
+  return (
+    <>
+      {opened && <output aria-label="Opened destination">{opened}</output>}
+      <ChannelTimeline
+        transient
+        channelId={CHANNEL}
+        scope={SCOPE}
+        viewer={VIEWER}
+        queries={session}
+        window={makeWindow(rows, winOverrides)}
+        extensions={extensions}
+        openThreadRootId={openThreadRootId}
+        onOpenLink={() => false}
+        onOpenThread={(_id, rootId) => {
+          setOpenThreadRootId(rootId);
+          setOpened(`Opened thread ${rootId}`);
+        }}
+      />
+    </>
+  );
+}
+
 function createHarness(options?: {
   initialRows?: ChannelMessage[];
   gutterMode?: boolean;
-  onOpenMark?: (message: ChannelMessage) => boolean;
+  withTaskMark?: boolean;
+  onMarkActivated?: (message: ChannelMessage) => void;
 }) {
   const owner = createRelaySession({
     viewer: VIEWER,
@@ -189,31 +259,6 @@ function createHarness(options?: {
   if (options?.gutterMode !== false) {
     setThreadTitlePresentation(SCOPE, CHANNEL, "gutter");
   }
-  const onOpenThread = vi.fn();
-  const onOpenMark = options?.onOpenMark
-    ? vi.fn(options.onOpenMark)
-    : undefined;
-  const markEntries: readonly Contribution<GutterMark>[] = onOpenMark
-    ? [
-        {
-          id: "task",
-          key: "example/task",
-          pluginId: "example",
-          revision: "one",
-          title: "Task",
-          matches: (row) => row.content.startsWith("Task:"),
-          badge: SubtaskIcon,
-          open: onOpenMark,
-        },
-      ]
-    : [];
-  const none = [] as const;
-  const empty = { snapshot: () => none, subscribe: () => () => {} };
-  const extensions: ConversationExtensions = {
-    inline: empty,
-    tools: empty,
-    gutterMarks: { snapshot: () => markEntries, subscribe: () => () => {} },
-  };
   const initialRows = options?.initialRows ?? [
     makeMessage("seed-1", { createdAt: 1792152000, content: "Earlier chat" }),
     makeMessage("seed-title", {
@@ -226,23 +271,17 @@ function createHarness(options?: {
     rows: readonly ChannelMessage[],
     winOverrides?: Partial<ChannelWindow>,
   ) => (
-    <ChannelTimeline
-      transient
-      channelId={CHANNEL}
-      scope={SCOPE}
-      viewer={VIEWER}
-      queries={owner.session}
-      window={makeWindow(rows, winOverrides)}
-      extensions={extensions}
-      onOpenLink={() => false}
-      onOpenThread={onOpenThread}
+    <HarnessView
+      session={owner.session}
+      rows={rows}
+      winOverrides={winOverrides}
+      withTaskMark={options?.withTaskMark}
+      onMarkActivated={options?.onMarkActivated}
     />
   );
   const view = render(renderTimeline(initialRows));
   return {
     view,
-    onOpenThread,
-    onOpenMark,
     update(
       rows: readonly ChannelMessage[],
       winOverrides?: Partial<ChannelWindow>,
@@ -414,9 +453,9 @@ it("suppresses initial load and older pagination, reveals live full and bounded 
 it("silently pauses on hover or mid-exit with zero extra UI, resumes with floor, and handles clicks and Escape", () => {
   let focusedDuringOpen: Element | null = null;
   const h = createHarness({
-    onOpenMark: (msg) => {
+    withTaskMark: true,
+    onMarkActivated: () => {
       focusedDuringOpen = document.activeElement;
-      return msg.content.startsWith("Task:");
     },
   });
   const liveTask = makeMessage("live-task", {
@@ -468,7 +507,7 @@ it("silently pauses on hover or mid-exit with zero extra UI, resumes with floor,
   ).not.toBeNull();
 
   // Clicking the arrival item focuses the persistent gutter mark before opening
-  // the destination, calls matching plugin GutterMark.open() first, and dismisses.
+  // the destination, opens the matching plugin destination first, and dismisses.
   const persistentMark =
     requireElement<HTMLButtonElement>("[data-gutter-side]");
   fireEvent.click(
@@ -478,11 +517,12 @@ it("silently pauses on hover or mid-exit with zero extra UI, resumes with floor,
   );
   expect(focusedDuringOpen).toBe(persistentMark);
   expect(document.activeElement).toBe(persistentMark);
-  expect(h.onOpenMark).toHaveBeenCalledWith(liveTask);
-  expect(h.onOpenThread).not.toHaveBeenCalled();
+  expect(
+    screen.getByRole("status", { name: "Opened destination" }),
+  ).toHaveTextContent("Opened task live-task");
   expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
 
-  // Keyboard focus on an arrival item also pauses silently and falls back to onOpenThread on click.
+  // Keyboard focus on an arrival item also pauses silently and falls back to opening the thread on click.
   const liveThread = makeMessage("live-thread", {
     createdAt: 1792152030,
     content: "Fallback thread arrival",
@@ -498,7 +538,9 @@ it("silently pauses on hover or mid-exit with zero extra UI, resumes with floor,
   });
   expect(fallbackBtn).toBeVisible();
   fireEvent.click(fallbackBtn);
-  expect(h.onOpenThread).toHaveBeenCalledWith("live-thread", "live-thread");
+  expect(
+    screen.getByRole("status", { name: "Opened destination" }),
+  ).toHaveTextContent("Opened thread live-thread");
   expect(document.querySelector('[data-gutter-arrival="active"]')).toBeNull();
 
   // Unmodified Escape dismisses only when the card or mark owns focus,

@@ -823,6 +823,17 @@ test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover p
     await expect(activeCallout).toHaveCount(0);
     await expect(latestBoundedMark).toBeFocused();
 
+    // Clicking a non-plugin arrival item opens its thread destination and dismisses.
+    await page.getByRole("button", { name: "Arrive own" }).click();
+    await expect(activeCallout).toBeVisible();
+    await activeCallout
+      .getByRole("button", {
+        name: /^Open thread: Viewer thread title on right gutter by /,
+      })
+      .click();
+    await expect(page.locator("output")).toHaveText(/^Opened thread live-/);
+    await expect(activeCallout).toHaveCount(0);
+
     // 3. Burst coalescing: 3 consecutive arrivals coalesce to newest 2 + "+1 earlier".
     await page.emulateMedia({ colorScheme: "light" });
     await page.getByRole("button", { name: "Arrive chat" }).click();
