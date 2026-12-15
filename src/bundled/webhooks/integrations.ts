@@ -1,5 +1,14 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { useIdentityNames } from "../../features/identity-names/react";
+import { useProfileGeneration } from "../../features/relay/react";
 import type { RelaySession } from "../../features/relay/session";
+import { abbreviatedPublicKey } from "../../shared/identity/public-key";
 import { INTEGRATION_SOURCE_TAG } from "./message-data";
 
 type Session = RelaySession;
@@ -68,12 +77,90 @@ export async function latestIntegrationSources(
   return [...latest.values()].map(parseIntegration);
 }
 
-export const ownerLabel = (viewer: string | undefined, owner?: string) =>
+const noSubscribe = () => () => {};
+const sortedKey = (ids: readonly (string | undefined)[]) =>
+  [...new Set(ids.filter((id): id is string => !!id))].sort().join(",");
+
+/** Names identities the way the rest of the app does: the shared resolver,
+ * falling back to the loaded profile name, the caller's fallback, then an
+ * abbreviated npub. Reads
+ * the profiles of `ids` that aren't loaded yet. */
+export function useIdentityLabel(
+  session: Pick<Session, "profiles" | "names">,
+  ids: readonly (string | undefined)[],
+) {
+  const { profiles } = session;
+  const key = sortedKey(ids);
+  const generation = useProfileGeneration(profiles);
+  useEffect(() => {
+    void generation;
+    if (key) void profiles.ensure(key.split(","), "background").catch(() => {});
+  }, [profiles, key, generation]);
+  const snapshot = useSyncExternalStore(profiles.subscribe, profiles.snapshot);
+  const resolveName = useIdentityNames(session.names);
+  return useCallback(
+    (pubkey: string, fallback?: string) => {
+      const profile = snapshot.get(pubkey);
+      return resolveName(
+        pubkey,
+        (!profile?.nameIsFallback && profile?.name) ||
+          fallback ||
+          (abbreviatedPublicKey(pubkey) ?? pubkey.slice(0, 8)),
+      );
+    },
+    [resolveName, snapshot],
+  );
+}
+
+/** "Yours", "Owner <name>" or "Unknown owner" for an integration's owner. */
+export const ownerLabel = (
+  viewer: string | undefined,
+  owner: string | undefined,
+  name: (pubkey: string) => string,
+) =>
   !owner
     ? "Unknown owner"
     : owner === viewer
       ? "Yours"
-      : `Owner ${owner.slice(0, 8)}`;
+      : `Owner ${name(owner)}`;
+
+/** Channel names from the channel store, including open channels the viewer
+ * hasn't joined, which it looks up while mounted, as channel links do. Falls
+ * back to the ID's first characters while a name is unknown or withheld. */
+export function useChannelNames(
+  channels: Session["channels"] | undefined,
+  ids: readonly string[],
+) {
+  const key = sortedKey(ids);
+  const answer = useSyncExternalStore(
+    channels?.subscribeList ?? noSubscribe,
+    () =>
+      JSON.stringify([
+        channels?.list().status === "ready",
+        key.split(",").map((id) => {
+          const reference = id ? channels?.describe?.(id) : undefined;
+          return reference?.state === "found" ? reference.name : "";
+        }),
+      ]),
+  );
+  const [ready, names] = useMemo(
+    () => JSON.parse(answer) as [boolean, string[]],
+    [answer],
+  );
+  useEffect(() => {
+    const refer = channels?.refer;
+    if (!ready || !key || !refer) return;
+    const releases = key.split(",").map((id) => refer(id));
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [channels, key, ready]);
+  const byId = useMemo(
+    () => new Map(key.split(",").map((id, index) => [id, names[index]])),
+    [key, names],
+  );
+  return useCallback((id: string) => byId.get(id) || id.slice(0, 8), [byId]);
+}
 
 export function useIntegrations(
   session: Session,

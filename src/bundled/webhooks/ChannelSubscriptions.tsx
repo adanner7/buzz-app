@@ -19,7 +19,7 @@ import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { Select } from "../../shared/design-system/ui/Select";
 import { choices, FilterEditor } from "./FilterEditor";
 import { type GatewayHost, useGateway } from "./gateway";
-import { ownerLabel, useIntegrations } from "./integrations";
+import { ownerLabel, useIdentityLabel, useIntegrations } from "./integrations";
 import { summarizePagerDutyFilter } from "./pagerduty-filter";
 import {
   addMember,
@@ -114,6 +114,10 @@ function ChannelSubscriptions({
     archivePending || archiveError || !inventory ? [] : (integrations ?? [])
   ).filter(
     (entry) => !subscribed.has(entry.agent) && !archivedAgents.has(entry.agent),
+  );
+  const name = useIdentityLabel(
+    session,
+    (integrations ?? []).flatMap((entry) => [entry.owner, entry.agent]),
   );
   const describe = (pubkey: string) =>
     integrations?.find((entry) => entry.agent === pubkey);
@@ -287,7 +291,7 @@ function ChannelSubscriptions({
                       {integration?.name ?? subscription.agent.slice(0, 8)}
                     </span>
                     <span className={styles.hint}>
-                      {ownerLabel(session.viewer, integration?.owner)} ·{" "}
+                      {ownerLabel(session.viewer, integration?.owner, name)} ·{" "}
                       {summarizePagerDutyFilter(subscription.filter) ??
                         "custom expression"}
                     </span>
@@ -358,7 +362,7 @@ function ChannelSubscriptions({
                 groups={choices(
                   available.map((entry) => [
                     entry.agent,
-                    `${entry.name} (${ownerLabel(session.viewer, entry.owner)})`,
+                    `${entry.name} (${ownerLabel(session.viewer, entry.owner, name)})`,
                   ]),
                 )}
                 onValueChange={setAgent}
@@ -375,8 +379,9 @@ function ChannelSubscriptions({
               {describe(current.agent)?.name ?? current.agent.slice(0, 8)}
             </h3>
             <p className={styles.hint}>
-              {ownerLabel(session.viewer, describe(current.agent)?.owner)} ·
-              source agent {current.agent.slice(0, 8)}
+              {ownerLabel(session.viewer, describe(current.agent)?.owner, name)}{" "}
+              · source agent{" "}
+              {name(current.agent, describe(current.agent)?.name)}
             </p>
           </header>
         )}

@@ -49,6 +49,8 @@ import {
   type Integration,
   latestIntegrationSources,
   ownerLabel,
+  useChannelNames,
+  useIdentityLabel,
 } from "./integrations";
 import { MessageDataPreview } from "./MessageDataPreview";
 import { summarizePagerDutyFilter } from "./pagerduty-filter";
@@ -898,7 +900,6 @@ function IntegrationDetail({
   gateway,
   relay,
   integration,
-  channelName,
   copyText,
   remove,
   onSaved,
@@ -916,7 +917,6 @@ function IntegrationDetail({
     provider?: string | undefined;
     settings?: unknown;
   }>;
-  channelName: (id: string) => string;
   copyText: Services["host"]["writeClipboardText"];
   remove: (() => Promise<void>) | undefined;
   onSaved: (settings: unknown) => void;
@@ -930,6 +930,14 @@ function IntegrationDetail({
   const { subscriptions, error } = useSubscribedChannels(
     session,
     integration.agent,
+  );
+  const name = useIdentityLabel(session, [
+    integration.owner,
+    integration.agent,
+  ]);
+  const channelName = useChannelNames(
+    session.channels,
+    (subscriptions ?? []).map(({ channel }) => channel),
   );
   const sorted = [...(subscriptions ?? [])].sort((a, b) =>
     channelName(a.channel).localeCompare(channelName(b.channel)),
@@ -955,8 +963,8 @@ function IntegrationDetail({
       <header className={styles.paneHeader}>
         <h3 className={styles.paneTitle}>{integration.name}</h3>
         <p className={styles.hint}>
-          {ownerLabel(session.viewer, integration.owner)} · source agent{" "}
-          {integration.agent.slice(0, 8)}
+          {ownerLabel(session.viewer, integration.owner, name)} · source agent{" "}
+          {name(integration.agent, integration.name)}
         </p>
         {!owned && (
           <p className={styles.help}>
@@ -1091,10 +1099,6 @@ function Webhooks({
   session,
   community,
 }: Shared & { session: Session; community: string; create: CreateTrigger }) {
-  const list = useSyncExternalStore(
-    session.channels.subscribeList,
-    session.channels.list,
-  );
   useEffect(() => session.channels.ensureList(), [session]);
   const [revision, setRevision] = useState(0);
   const relay = httpsOrigin(community);
@@ -1226,10 +1230,10 @@ function Webhooks({
   const chosen =
     selected ?? sorted.find((entry) => listed.has(entry.agent))?.id;
   const current = sorted.find((entry) => entry.id === chosen);
-  const names = new Map(
-    list.channels.map((channel) => [channel.id, channel.name]),
+  const name = useIdentityLabel(
+    session,
+    sorted.map((entry) => entry.owner),
   );
-  const channelName = (id: string) => names.get(id) ?? id.slice(0, 8);
 
   function updateSettings(id: string, saved: unknown) {
     const next = integrationSettings(saved);
@@ -1328,7 +1332,7 @@ function Webhooks({
               >
                 <span className={styles.rowName}>{integration.name}</span>
                 <span className={styles.hint}>
-                  {ownerLabel(session.viewer, integration.owner)}
+                  {ownerLabel(session.viewer, integration.owner, name)}
                 </span>
               </button>
             </li>
@@ -1393,7 +1397,6 @@ function Webhooks({
           integration={current}
           onSaved={(saved) => updateSettings(current.id, saved)}
           reload={() => reloadSettings(current.id)}
-          channelName={channelName}
           copyText={host.writeClipboardText}
           remove={
             listed.has(current.agent)

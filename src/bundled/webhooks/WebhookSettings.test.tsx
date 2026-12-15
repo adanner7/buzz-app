@@ -35,6 +35,10 @@ const RELAY = "https://relay.example.org";
 const URL_ = "https://relay.example.org/webhooks/integration";
 const OTHER = "3".repeat(64);
 const OTHER_OWNER = "4".repeat(64);
+/** Stable like the session's profile snapshot; names the other owner. */
+const knownProfiles = new Map([
+  [OTHER_OWNER, { pubkey: OTHER_OWNER, name: "Rowan" }],
+]);
 const UNLISTED = `${"6".repeat(8)}-0000-4000-8000-000000000000`;
 const CREATED = `${"7".repeat(8)}-0000-4000-8000-000000000000`;
 const REMOVED = "8".repeat(64);
@@ -159,6 +163,9 @@ async function setup({
     { id: "dm", name: "dm", channelType: "dm", members: [VIEWER] },
   ];
   const list = { status: "ready", channels };
+  const looked = new Map([[UNLISTED, "incidents"]]);
+  const referred = new Set<string>();
+  const listListeners = new Set<() => void>();
   const outbox = {
     supports: (kind: number) => kind === 9000 || kind === 45010,
     ready: async () => {},
@@ -220,7 +227,7 @@ async function setup({
     outbox,
     archives,
     profiles: {
-      snapshot: () => new Map(),
+      snapshot: () => knownProfiles,
       subscribe: (listener: () => void) => {
         profileListeners.add(listener);
         return () => profileListeners.delete(listener);
@@ -239,8 +246,27 @@ async function setup({
     },
     channels: {
       list: () => list,
-      subscribeList: () => () => {},
+      subscribeList: (listener: () => void) => {
+        listListeners.add(listener);
+        return () => listListeners.delete(listener);
+      },
       ensureList: () => {},
+      describe: (id: string) => {
+        const name =
+          channels.find((channel) => channel.id === id)?.name ??
+          (referred.has(id) ? looked.get(id) : undefined);
+        return name ? { state: "found", name } : { state: "unknown" };
+      },
+      // A lookup names an open channel the viewer hasn't joined.
+      refer: vi.fn((id: string) => {
+        if (!referred.has(id)) {
+          referred.add(id);
+          queueMicrotask(() => {
+            for (const listener of listListeners) listener();
+          });
+        }
+        return () => {};
+      }),
     },
     memberAdministration,
     readRemote: vi.fn(async ([filter]: Record<string, unknown>[]) => {
@@ -916,9 +942,7 @@ it("lists gateway integrations and shows their webhook URLs and channels", async
   expect(within(detail).getByRole("heading", { level: 3 }).textContent).toBe(
     "Deploys",
   );
-  expect(
-    within(detail).getByText(`Yours · source agent ${OTHER.slice(0, 8)}`),
-  ).toBeTruthy();
+  expect(within(detail).getByText("Yours · source agent Deploys")).toBeTruthy();
   const url = within(detail).getByRole<HTMLInputElement>("textbox", {
     name: "Webhook URL",
   });
@@ -930,11 +954,14 @@ it("lists gateway integrations and shows their webhook URLs and channels", async
   await within(detail).findAllByText("Copied");
   expect(host.writeClipboardText).toHaveBeenCalledWith(url.value);
   const channels = await within(detail).findByRole("list");
-  expect(
-    within(channels)
-      .getAllByRole("listitem")
-      .map((item) => item.textContent),
-  ).toEqual(["#66666666custom expression", "#opsall events"]);
+  await waitFor(() =>
+    expect(
+      within(channels)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["#incidentscustom expression", "#opsall events"]),
+  );
+  expect(session.channels.refer).toHaveBeenCalledWith(UNLISTED);
   expect(session.readRemote).toHaveBeenCalledWith([
     {
       kinds: [45010],
@@ -1058,17 +1085,15 @@ it("lists other people's integrations read-only after yours and hides deleted an
   const rows = within(integrations()).getAllByRole("button");
   expect(rows.map((row) => row.textContent)).toEqual([
     "PagerDuty prodYours",
-    `AlertsOwner ${OTHER_OWNER.slice(0, 8)}`,
-    `DeploysOwner ${OTHER_OWNER.slice(0, 8)}`,
+    `AlertsOwner Rowan`,
+    `DeploysOwner Rowan`,
   ]);
   expect(must(rows[0]).getAttribute("aria-current")).toBe("true");
 
   fireEvent.click(must(rows[2]));
   const detail = screen.getByRole("region", { name: "Integration detail" });
   expect(
-    within(detail).getByText(
-      `Owner ${OTHER_OWNER.slice(0, 8)} · source agent ${OTHER.slice(0, 8)}`,
-    ),
+    within(detail).getByText("Owner Rowan · source agent Deploys"),
   ).toBeTruthy();
   expect(
     within(detail).getByText(
@@ -1099,10 +1124,7 @@ const READ_ERRORS: Record<Read, string> = {
   archive: "Couldn't check which integrations are archived.",
   owners: "Couldn't check who owns these integrations.",
 };
-const COMPLETE = [
-  "PagerDuty prodYours",
-  `DeploysOwner ${OTHER_OWNER.slice(0, 8)}`,
-];
+const COMPLETE = ["PagerDuty prodYours", `DeploysOwner Rowan`];
 
 async function setupReads(reads: Partial<Record<Read, Step[]>>) {
   return setup({
