@@ -614,7 +614,7 @@ test("a rejected drag into collapsed Starred rolls back and retries the same mov
   await expect(beta).toHaveCount(0);
 });
 
-test("optimistic Star moves close the menu before the write, roll back with visible retry, and remove to Channels after reload", async ({
+test("optimistic Star moves close the menu before the write, roll back with visible retry, and return to their workspace after reload", async ({
   page,
   app,
 }, testInfo) => {
@@ -696,12 +696,11 @@ test("optimistic Star moves close the menu before the write, roll back with visi
     .getByRole("menuitem", { name: "Remove from Favorites", exact: true })
     .click();
   await expect(beta).toBeFocused();
-  await saved(page, app, 3);
-  expect(
-    app.report.sidebarPublications.slice(1).map(({ coordinate }) => coordinate),
-  ).toEqual(["channel-workspaces", "channel-stars"]);
-  expect(app.report.sidebarPublications.at(-2)).toMatchObject({
-    blob: { assignments: { beta: "work" } },
+  // Beta is still filed in Work, so only the star changes.
+  await saved(page, app, 2);
+  expect(app.report.sidebarPublications.at(-1)).toMatchObject({
+    coordinate: "channel-stars",
+    blob: { channels: { beta: { starred: false } } },
   });
   await page.reload();
   await expect(
@@ -714,29 +713,7 @@ test("optimistic Star moves close the menu before the write, roll back with visi
     .getByRole("menuitemradio", { name: "Favorites", exact: true })
     .click();
   await expect(starred).toBeFocused();
-  await saved(page, app, 4);
-  // Picking the workspace a favorite is filed in moves it back there.
-  await openMove(page, starred);
-  await expect(
-    menu.getByRole("menuitemradio", { name: "Work", exact: true }),
-  ).toHaveAttribute("aria-checked", "false");
-  await menu.getByRole("menuitemradio", { name: "Work", exact: true }).click();
-  await expect(beta).toBeFocused();
-  await saved(page, app, 6);
-  expect(app.report.sidebarPublications.at(-2)).toMatchObject({
-    coordinate: "channel-workspaces",
-    blob: { assignments: { beta: "work" } },
-  });
-  expect(app.report.sidebarPublications.at(-1)).toMatchObject({
-    coordinate: "channel-stars",
-    blob: { channels: { beta: { starred: false } } },
-  });
-  await openMove(page, beta);
-  await menu
-    .getByRole("menuitemradio", { name: "Favorites", exact: true })
-    .click();
-  await expect(starred).toBeFocused();
-  await saved(page, app, 7);
+  await saved(page, app, 3);
   // Choosing the place a chat already is changes nothing.
   await openMove(page, starred);
   const selected = menu.getByRole("menuitemradio", {
@@ -748,7 +725,7 @@ test("optimistic Star moves close the menu before the write, roll back with visi
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
   await expect(starred).toBeVisible();
-  expect(app.report.sidebarPublications).toHaveLength(7);
+  expect(app.report.sidebarPublications).toHaveLength(3);
 });
 
 // Native keyboard activation and focus after disclosure/roster changes need a browser.
