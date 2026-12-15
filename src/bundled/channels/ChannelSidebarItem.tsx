@@ -5,7 +5,9 @@ import {
   memo,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useState,
   useSyncExternalStore,
   type ComponentType,
   type ReactElement,
@@ -612,10 +614,46 @@ function TemporaryMarker({
   channel: ChannelSummary;
 }) {
   const label = useTemporaryCountdown(session, channel);
+  const [marker, setMarker] = useState<HTMLElement | null>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  // Keyboard focus on the row opens the clock's hint at once, as hover content
+  // does for focus elsewhere. The row's name already carries the label, so
+  // the hint adds sight, not speech. A click focuses without opening it.
+  useEffect(() => {
+    const row = marker?.closest("button");
+    if (!row) return;
+    const focus = () =>
+      setFocused(
+        document.documentElement.hasAttribute("data-keyboard-navigation") &&
+          !row.closest("[data-action-menu-open]"),
+      );
+    const blur = () => setFocused(false);
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFocused(false);
+    };
+    if (row.matches(":focus")) focus();
+    row.addEventListener("focus", focus);
+    row.addEventListener("blur", blur);
+    row.addEventListener("keydown", key);
+    return () => {
+      row.removeEventListener("focus", focus);
+      row.removeEventListener("blur", blur);
+      row.removeEventListener("keydown", key);
+    };
+  }, [marker]);
   if (!label) return null;
   return (
-    <Tooltip content={label}>
+    <Tooltip
+      content={label}
+      open={hovered || focused}
+      onOpenChange={(open) => {
+        setHovered(open);
+        if (!open) setFocused(false);
+      }}
+    >
       <span
+        ref={setMarker}
         className={styles.temporaryMarker}
         data-channel-temporary=""
         role="img"

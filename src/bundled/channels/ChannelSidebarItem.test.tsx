@@ -8,6 +8,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -727,6 +728,40 @@ it("names a temporary tile's time left in its hint", async () => {
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
     "Alpha · Archives in 2 hours",
   );
+});
+
+it("opens a list row's clock hint on keyboard focus, not on click", async () => {
+  const state = owner();
+  const temporary: ChannelSummary = {
+    id: "alpha",
+    name: "Alpha",
+    channelType: "stream",
+    ttlSeconds: 3 * 3600,
+    lastActivityAt: Math.floor(Date.now() / 1000),
+    activityKnown: true,
+  };
+  act(() => state.channels([temporary]));
+  render(
+    <ChannelSidebarItem {...itemProps(state.session, false, temporary)} />,
+  );
+  const row = document.querySelector(
+    '[data-channel-id="alpha"]',
+  ) as HTMLButtonElement;
+  // A click focuses the row without the hint.
+  act(() => row.focus());
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  act(() => row.blur());
+  document.documentElement.setAttribute("data-keyboard-navigation", "");
+  try {
+    act(() => row.focus());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Archives in 2 hours",
+    );
+    act(() => row.blur());
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  } finally {
+    document.documentElement.removeAttribute("data-keyboard-navigation");
+  }
 });
 
 it("counts down in an open header even when nothing else reads activity", async () => {
