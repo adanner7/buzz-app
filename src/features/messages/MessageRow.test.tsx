@@ -3491,6 +3491,30 @@ it("stacks onto its author's work shown under it, and is whole again when that w
     view.rerender(messageRow(props));
     expect(avatars()).toEqual([avatar(message())]);
     expect(avatar(message())).toHaveFocus();
+    // A row that continues its sender's previous one draws no avatar in a
+    // flat list: the focus goes to its menu.
+    for (const named of [
+      () => avatar(work()),
+      () => within(work()).getByRole("button", { name: "Mic" }),
+    ]) {
+      view.rerender(
+        messageRow({
+          ...props,
+          stackPrevious: true,
+          branchSummary: <button type="button">View 1 reply</button>,
+        }),
+      );
+      act(() => named()?.focus());
+      expect(named()).toHaveFocus();
+      view.rerender(messageRow({ ...props, stackPrevious: true }));
+      expect(avatars()).toEqual([]);
+      expect(
+        within(message()).getByRole("button", {
+          name: "More message actions",
+          hidden: true,
+        }),
+      ).toHaveFocus();
+    }
     // A hidden page keeps its rows, and work that joins there joins when the
     // page shows. The focus that was on its name as the page hid went with
     // the page, so the avatar takes none.
