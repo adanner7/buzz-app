@@ -210,7 +210,7 @@ async function openDelivery(
             recipient: recipient.pubkey,
             wake,
             async run() {
-              wakes++;
+              if (status !== "pending") wakes++;
               if (crash) throw new Error("Wake result lost");
               return { status };
             },
@@ -468,8 +468,14 @@ test("commits while the relay is held and replays the same caller-signed post af
       eventId: attempts[0].id,
       wakeStatus: "pending",
     });
+    await expect(
+      restored.evaluate(() => globalThis.deliveryTest.wake("post", "pending")),
+    ).resolves.toEqual({ status: "pending" });
     const contender = await context.newPage();
     await openDelivery(contender, sourceOrigin, false);
+    await expect(
+      contender.evaluate(() => globalThis.deliveryTest.status("post")),
+    ).resolves.toMatchObject({ status: "confirmed", wakeStatus: "pending" });
     const windows = [restored, contender];
     const outcomes = await Promise.all(
       windows.map((tab) =>
@@ -484,6 +490,7 @@ test("commits while the relay is held and replays the same caller-signed post af
       windows.map((tab) => tab.evaluate(() => globalThis.deliveryTest.wakes())),
     );
     expect(wakes.sort()).toEqual([0, 1]);
+    expect(attempts).toHaveLength(2);
   } finally {
     releaseHeld();
   }

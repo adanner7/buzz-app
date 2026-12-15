@@ -123,6 +123,8 @@ import { nativeRelayInfo } from "../relay/native";
 import {
   AgentRunners,
   type Connection,
+  type GuardedWakeOptions,
+  type GuardedWakeOutcome,
   type Revision,
   TIMEOUT_LIMIT_MS,
 } from "./runner";
@@ -3102,6 +3104,7 @@ export class AgentsService extends Service implements Agents {
         throw new Error("The message delivery plugin is unavailable");
     };
     return {
+      supportsPendingGuard: true,
       status: async (caller, id) => {
         check();
         const operation = this.messageOperation(owner.id, caller);
@@ -3136,7 +3139,7 @@ export class AgentsService extends Service implements Agents {
               ...options,
               current: () =>
                 this.messageAccess(operation, route) === "allowed" &&
-                options.current() === true,
+                options.current(),
             }),
         });
       },
@@ -3221,13 +3224,17 @@ export class AgentsService extends Service implements Agents {
       throw new Error("A guarded wake needs a current predicate");
     // Validate before returning a Promise, as with the wake arguments.
     if (options.signal !== undefined) AbortSignal.any([options.signal]);
-    return this.guardedWake(key, trigger, options);
+    return this.guardedWake(key, trigger, options).then((outcome) =>
+      outcome.status === "pending"
+        ? ({ status: "dropped", reason: "stale" } as const)
+        : outcome,
+    );
   }
   private async guardedWake(
     key: AgentKey,
     trigger: Extract<Trigger, { type: "plugin" }>,
-    options: Parameters<Agents["wake"]>[2],
-  ): ReturnType<Agents["wake"]> {
+    options: GuardedWakeOptions,
+  ): Promise<GuardedWakeOutcome> {
     const ctx = this.ctx;
     const owner = ctx.pluginOwner;
     if (!owner) throw new Error("Only a plugin wakes an agent");

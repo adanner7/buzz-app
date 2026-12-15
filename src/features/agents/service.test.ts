@@ -132,6 +132,9 @@ import { AUTO_RESUME_KEY, AUTO_RESUMED_PREFIX } from "./auto-resume";
 import { saveOwnerSections } from "./prompt-sections";
 import { startingFolder } from "./conversation-folders";
 import { memoryStorage } from "./test-fakes";
+import type { MessageDeliveryRow } from "./message-delivery";
+import * as messageStorage from "./message-delivery-storage";
+import { relayPartition } from "../relay/partition";
 import { SyncedTeams } from "./team-config";
 import { TEAM_MOVES_KEY, TeamMoves } from "./team-migration";
 import { NoTeamChannel, type TeamSent } from "./team-ops";
@@ -3321,6 +3324,107 @@ describe("guarded plugin wakes", () => {
       }
     } finally {
       gate.resolve();
+      await f.ctx.fiber.dispose();
+    }
+  });
+
+  function savedWake(operationId: string) {
+    const partition = relayPartition("https://relay.example.test", viewer);
+    let saved: MessageDeliveryRow | undefined = {
+      key: [partition, "example", bot, operationId],
+      partition,
+      digest: "saved-intent",
+      route: { channel, root: wake.root, replyTo: undefined, wake: bot },
+      receipt: { operationId, status: "confirmed", wakeStatus: "pending" },
+    };
+    const journal = vi.spyOn(messageStorage, "messageJournal").mockReturnValue({
+      get: async () => saved,
+      change: async (key, update) => {
+        if (key.join() !== saved?.key.join()) return;
+        saved = update(saved);
+        return saved;
+      },
+      due: async () => [],
+      purge: async () => {},
+    });
+    vi.stubGlobal("indexedDB", {});
+    const locks = Object.getOwnPropertyDescriptor(navigator, "locks");
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {},
+    });
+    onTestFinished(() => {
+      journal.mockRestore();
+      vi.unstubAllGlobals();
+      if (locks) Object.defineProperty(navigator, "locks", locks);
+      else Reflect.deleteProperty(navigator, "locks");
+    });
+  }
+
+  it("retries a confirmed message wake after its queued guard needs fresh proof", async () => {
+    const operationId = "release-ready";
+    savedWake(operationId);
+    const post = vi.fn();
+    const f = await setup({
+      supportsGuardedWake: true,
+      extend: ({ native, session }) => {
+        Object.assign(native, { signMessage: vi.fn(), postMessage: post });
+        Object.assign(session, { agentMessageAccess: () => "allowed" });
+      },
+    });
+    const busy = runnerGate();
+    const started = runnerGate();
+    const admitted = runnerGate();
+    try {
+      await f.service.create({ type: "example/echo", name: "Echo" });
+      f.plugin.agents.addTool({
+        name: "release_post",
+        description: "Post an update.",
+        inputSchema: { type: "object" },
+        async call() {},
+      });
+      const delivery = f.plugin.agents.messageDelivery;
+      if (!delivery?.supportsPendingGuard)
+        throw new Error("Expected wake delivery");
+      f.run.mockImplementationOnce(async () => {
+        started.resolve();
+        await busy.promise;
+      });
+      f.plugin.agents.wake(bot, { ...wake, text: "Hold the lane" });
+      await started.promise;
+      let current: true | "pending" = true;
+      const first = delivery.wake(bot, operationId, bot, wake, {
+        current: () => {
+          admitted.resolve();
+          return current;
+        },
+      });
+      const deferred = expect(first).resolves.toEqual({ status: "pending" });
+      await admitted.promise;
+      current = "pending";
+      busy.resolve();
+      await deferred;
+      await expect(delivery.status(bot, operationId)).resolves.toMatchObject({
+        status: "confirmed",
+        wakeStatus: "pending",
+      });
+      expect(f.run).toHaveBeenCalledOnce();
+
+      current = true;
+      f.run.mockImplementationOnce((next) => {
+        if (!next.current()) return;
+        next.accepted?.();
+        current = "pending";
+        next.current();
+      });
+      const retry = () =>
+        delivery.wake(bot, operationId, bot, wake, { current: () => current });
+      await expect(retry()).resolves.toEqual({ status: "delivered" });
+      await expect(retry()).resolves.toEqual({ status: "delivered" });
+      expect(f.run).toHaveBeenCalledTimes(2);
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      busy.resolve();
       await f.ctx.fiber.dispose();
     }
   });

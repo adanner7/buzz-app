@@ -11,7 +11,8 @@ import {
   type MessageRoute,
 } from "./message-delivery-intent";
 import type { AgentEventTemplate } from "./native";
-import type { AgentWake, Agents } from "./types";
+import type { GuardedWakeOptions, GuardedWakeOutcome } from "./runner";
+import type { AgentWake } from "./types";
 import { messageJournal } from "./message-delivery-storage";
 
 export type QueueAgentMessage = Readonly<{
@@ -32,13 +33,14 @@ export type AgentMessageReceipt = Readonly<{
   wakeStatus?: WakeStatus;
 }>;
 export type AgentMessageDelivery = Readonly<{
+  supportsPendingGuard: true;
   status(caller: AgentKey, operationId: string): Promise<AgentMessageReceipt>;
   wake(
     caller: AgentKey,
     operationId: string,
     recipient: AgentKey,
     wake: AgentWake,
-    options: Parameters<Agents["wake"]>[2],
+    options: GuardedWakeOptions,
   ): Promise<Readonly<{ status: WakeStatus }>>;
 }>;
 
@@ -58,6 +60,7 @@ export type MessageDeliveryRow = Readonly<{
   attempted?: boolean;
   retries?: number;
   retryAt?: number;
+  wakeClaim?: string;
   receipt: AgentMessageReceipt;
 }>;
 
@@ -121,7 +124,7 @@ const operationKey = (
 type WakeDelivery = Readonly<{
   recipient: AgentKey;
   wake: AgentWake;
-  run(route: MessageRoute): ReturnType<Agents["wake"]>;
+  run(route: MessageRoute): Promise<GuardedWakeOutcome>;
   check(): void;
 }>;
 
@@ -316,21 +319,21 @@ export class AgentMessageOutbox {
     key: MessageDeliveryRow["key"],
     delivery: WakeDelivery,
   ) {
-    let claimed = false;
+    const claim = crypto.randomUUID();
     const row = await messageJournal().change(key, (existing) => {
       delivery.check();
       if (!existing) return;
       if (!sameWake(existing.route, delivery))
         throw new Error("Wake does not match the queued message");
       if (!canClaimWake(existing.receipt)) return existing;
-      claimed = true;
       // A crash after this write may hide the only wake's outcome.
       return {
         ...existing,
+        wakeClaim: claim,
         receipt: { ...existing.receipt, wakeStatus: "unknown" },
       };
     });
-    return { row, claimed };
+    return { row, claim };
   }
 
   async wake(
@@ -339,21 +342,21 @@ export class AgentMessageOutbox {
     delivery: WakeDelivery,
   ): Promise<Readonly<{ status: WakeStatus }>> {
     const key = operationKey(operation, id);
-    const { row, claimed } = await this.claimWake(key, delivery);
-    if (!claimed || !row)
+    const { row, claim } = await this.claimWake(key, delivery);
+    if (row?.wakeClaim !== claim)
       return { status: row?.receipt.wakeStatus ?? "unknown" };
     const outcome = await delivery
       .run(row.route)
       .catch(() => ({ status: "unknown" as const }));
     if (outcome.status === "unknown") return outcome;
-    await messageJournal().change(key, (current) =>
-      current?.digest === row.digest
-        ? {
-            ...current,
-            receipt: { ...current.receipt, wakeStatus: outcome.status },
-          }
-        : current,
-    );
+    await messageJournal().change(key, (current) => {
+      if (current?.wakeClaim !== claim) return current;
+      const { wakeClaim, ...completed } = current;
+      return {
+        ...completed,
+        receipt: { ...current.receipt, wakeStatus: outcome.status },
+      };
+    });
     return outcome;
   }
 

@@ -324,6 +324,11 @@ async function pickFor(
 }
 
 type WakeOutcome = Awaited<ReturnType<Agents["wake"]>>;
+export type GuardedWakeOptions = Readonly<{
+  signal?: AbortSignal;
+  current: () => boolean | "pending";
+}>;
+export type GuardedWakeOutcome = WakeOutcome | Readonly<{ status: "pending" }>;
 export type MentionDelivery =
   | Readonly<{ status: "delivered" }>
   | Readonly<{
@@ -362,6 +367,7 @@ type Job = {
     current(): boolean;
     accepted(): void;
     drop(reason?: WakeDropReason): void;
+    settle(): void;
   };
 };
 type WatchTrigger = Extract<Trigger, { type: "watch" }>;
@@ -1271,10 +1277,10 @@ export class AgentRunners {
   wakeGuarded(
     key: AgentKey,
     trigger: PluginTrigger,
-    options: Parameters<Agents["wake"]>[2],
+    options: GuardedWakeOptions,
     available: () => boolean,
     lifetime: AbortSignal,
-  ): Promise<WakeOutcome> {
+  ): Promise<GuardedWakeOutcome> {
     const runner = this.runners.get(key);
     if (!runner || !this.runs(key) || !this.host.ready(key))
       return Promise.resolve({ status: "dropped", reason: "unavailable" });
@@ -1282,18 +1288,18 @@ export class AgentRunners {
       return Promise.resolve({ status: "dropped", reason: "refused" });
     const controller = runner.controller.signal;
     return new Promise((resolve) => {
-      let outcome: WakeOutcome | undefined;
+      let outcome: GuardedWakeOutcome | undefined;
       const signals = [
         controller,
         lifetime,
         ...(options.signal ? [options.signal] : []),
       ];
-      const finish = (result: WakeOutcome) => {
+      const finish = (result: GuardedWakeOutcome) => {
         if (outcome) return;
         outcome = result;
         for (const signal of signals)
           signal.removeEventListener("abort", cancel);
-        if (result.status === "dropped") {
+        if (result.status !== "delivered") {
           const index = runner.queues.mention.indexOf(job);
           if (index >= 0) runner.queues.mention.splice(index, 1);
           job.work?.remove();
@@ -1302,8 +1308,8 @@ export class AgentRunners {
       };
       const drop = (reason: WakeDropReason = "refused") =>
         finish({ status: "dropped", reason });
-      const current = () => {
-        if (outcome?.status === "dropped") return false;
+      const current = (beforeHandoff = true) => {
+        if (outcome && outcome.status !== "delivered") return false;
         if (controller.aborted || lifetime.aborted || !available()) {
           drop("unavailable");
           return false;
@@ -1313,11 +1319,13 @@ export class AgentRunners {
           return false;
         }
         try {
-          const valid = options.current() === true;
+          const valid = options.current();
           if (controller.aborted || lifetime.aborted || !available())
             drop("unavailable");
           else if (options.signal?.aborted) drop("aborted");
-          else if (valid) return true;
+          else if (valid === true) return true;
+          else if (valid === "pending" && beforeHandoff)
+            finish({ status: "pending" });
           else drop("stale");
         } catch {
           drop("guard-error");
@@ -1331,6 +1339,11 @@ export class AgentRunners {
           current,
           accepted: () => finish({ status: "delivered" }),
           drop,
+          settle: () => {
+            // Cleanup can follow a transport attempt with no handoff result.
+            current(false);
+            drop();
+          },
         },
       };
       const cancel = () => {
@@ -4660,8 +4673,7 @@ export class AgentRunners {
     });
     void working.settled
       .then(async () => {
-        job.guardedWake?.current();
-        job.guardedWake?.drop();
+        job.guardedWake?.settle();
         this.sourceJobs.delete(job);
         if (
           lifetime.aborted ||
