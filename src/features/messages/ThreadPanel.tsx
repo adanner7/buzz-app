@@ -2643,8 +2643,10 @@ function ThreadMessages({
       const folds = row.audience === "agents" || !!row.relayedFrom?.verified;
       // Any other row places the summary, above the work it started. A row
       // with replies is always shown here: `groups` holds no row that has
-      // replies, so such a row is neither hidden nor grouped. Grouping a row
-      // that has replies would drop it, and its summary with it.
+      // replies, so such a row is neither hidden nor grouped. Grouping one
+      // would hide it: a row that places its summary would take the summary
+      // with it, and a line that folds would leave its summary on screen under
+      // no message.
       const message = (summary: ReactNode) => (
         <>
           <ActivityExpansion

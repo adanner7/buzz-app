@@ -22,8 +22,9 @@ export type MessageGroup = Readonly<{
   /** The preview shows now, so the row stacks onto it. Returns its leave,
    * which is given the control that had keyboard focus in the avatar the
    * preview drew, if one had. A preview that stops or starts ending the
-   * group leaves and joins again. */
-  join(): (avatarFocus: Element | undefined) => void;
+   * group leaves and joins again. Absent once the row ends its group
+   * itself: a joined preview leaves, and the row then offers no group. */
+  join: (() => (avatarFocus: Element | undefined) => void) | undefined;
   /** Whether that focus is still where the preview that left had it. The
    * preview that draws the group's avatar next asks, and focuses its copy. */
   takeAvatarFocus(): boolean;

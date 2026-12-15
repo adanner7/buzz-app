@@ -1702,11 +1702,14 @@ function MessageRowContent({
       <MessageGroupContext
         value={
           // A summary ends the row: work under it is a row of its own, as it
-          // is under a request, and the message keeps its avatar.
-          anchorsWork && !branchSummary
+          // is under a request, and the message keeps its avatar. Work that
+          // was joined when the summary arrived leaves first, from a group
+          // that is still offered, so focus on the avatar it drew returns to
+          // the row's own as it does on any other leave.
+          anchorsWork && (!branchSummary || continued > 0)
             ? {
                 avatar,
-                join: joinGroup,
+                join: branchSummary ? undefined : joinGroup,
                 takeAvatarFocus,
                 holdsAvatar: avatarFocused,
               }
