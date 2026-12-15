@@ -1432,7 +1432,9 @@ pub(crate) fn expand_home(directory: &str) -> Result<PathBuf, String> {
         PathBuf::from(directory)
     };
     if !path.is_absolute() {
-        return Err("The process directory must be absolute".into());
+        return Err(format!(
+            "The process directory {directory:?} must be absolute"
+        ));
     }
     Ok(path)
 }

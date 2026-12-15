@@ -467,7 +467,14 @@ fn directories_are_absolute_or_under_home() {
     let home = home().unwrap();
     assert_eq!(expand_home("~").unwrap(), home);
     assert_eq!(expand_home("~/.buzz").unwrap(), home.join(".buzz"));
-    assert!(expand_home("relative/dir").is_err());
+    assert_eq!(
+        expand_home("relative/dir").unwrap_err(),
+        r#"The process directory "relative/dir" must be absolute"#
+    );
+    assert_eq!(
+        expand_home("").unwrap_err(),
+        r#"The process directory "" must be absolute"#
+    );
     assert!(expand_home("~other/dir").is_err());
 }
 
