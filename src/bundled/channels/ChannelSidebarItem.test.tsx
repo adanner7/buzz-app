@@ -23,6 +23,7 @@ import { ChannelSidebarItem } from "./ChannelSidebarItem";
 import { ChannelHeaderIdentity, memberAccess } from "./ChannelHeaderIdentity";
 import { UnreadBadge } from "./UnreadBadge";
 import { SidebarCardDisplayContext } from "./SidebarCardDisplay";
+import { TooltipProvider } from "../../shared/design-system/ui/Tooltip";
 import { createSidebarPreferencesStore } from "../../features/relay/sidebar-preferences-store";
 import type { SidebarPreferences } from "../../features/relay/sidebar-preferences";
 
@@ -759,6 +760,49 @@ it("opens a list row's clock hint on keyboard focus, not on click", async () => 
     );
     act(() => row.blur());
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  } finally {
+    document.documentElement.removeAttribute("data-keyboard-navigation");
+  }
+});
+
+it("keeps a focused tile's name in its hint when its countdown arrives", async () => {
+  const state = owner();
+  const temporary: ChannelSummary = {
+    id: "alpha",
+    name: "Alpha",
+    channelType: "stream",
+    ttlSeconds: 3 * 3600,
+  };
+  act(() => state.channels([temporary]));
+  render(
+    <TooltipProvider>
+      <SidebarCardDisplayContext.Provider value="icons">
+        <ChannelSidebarItem {...itemProps(state.session, false, temporary)} />
+      </SidebarCardDisplayContext.Provider>
+    </TooltipProvider>,
+  );
+  document.documentElement.setAttribute("data-keyboard-navigation", "");
+  try {
+    act(() =>
+      (
+        document.querySelector('[data-channel-id="alpha"]') as HTMLElement
+      ).focus(),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Alpha");
+    act(() =>
+      state.channels([
+        {
+          ...temporary,
+          lastActivityAt: Math.floor(Date.now() / 1000),
+          activityKnown: true,
+        },
+      ]),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        "Alpha · Archives in 2 hours",
+      ),
+    );
   } finally {
     document.documentElement.removeAttribute("data-keyboard-navigation");
   }

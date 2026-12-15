@@ -418,7 +418,11 @@ function ChannelSidebarItemCore({
             />
           </span>
           {channel.ttlSeconds !== undefined && agents.length === 0 && (
-            <TemporaryMarker session={session} channel={channel} />
+            <TemporaryMarker
+              session={session}
+              channel={channel}
+              focusHint={!tiled}
+            />
           )}
         </>
       }
@@ -609,9 +613,13 @@ function useTemporaryCountdown(session: RelaySession, channel: ChannelSummary) {
 function TemporaryMarker({
   session,
   channel,
+  focusHint,
 }: {
   session: RelaySession;
   channel: ChannelSummary;
+  /** List rows open the hint on keyboard focus; a tile's name hint already
+   * carries the time, and a second hint would replace it. */
+  focusHint: boolean;
 }) {
   const label = useTemporaryCountdown(session, channel);
   const [marker, setMarker] = useState<HTMLElement | null>(null);
@@ -621,7 +629,7 @@ function TemporaryMarker({
   // does for focus elsewhere. The row's name already carries the label, so
   // the hint adds sight, not speech. A click focuses without opening it.
   useEffect(() => {
-    const row = marker?.closest("button");
+    const row = focusHint ? marker?.closest("button") : undefined;
     if (!row) return;
     const focus = () =>
       setFocused(
@@ -641,7 +649,7 @@ function TemporaryMarker({
       row.removeEventListener("blur", blur);
       row.removeEventListener("keydown", key);
     };
-  }, [marker]);
+  }, [marker, focusHint]);
   if (!label) return null;
   return (
     <Tooltip
