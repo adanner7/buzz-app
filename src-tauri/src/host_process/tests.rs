@@ -469,11 +469,11 @@ fn directories_are_absolute_or_under_home() {
     assert_eq!(expand_home("~/.buzz").unwrap(), home.join(".buzz"));
     assert_eq!(
         expand_home("relative/dir").unwrap_err(),
-        r#"The process directory "relative/dir" must be absolute"#
+        "The process directory must be absolute"
     );
     assert_eq!(
         expand_home("").unwrap_err(),
-        r#"The process directory "" must be absolute"#
+        "No process directory was given"
     );
     assert!(expand_home("~other/dir").is_err());
 }
