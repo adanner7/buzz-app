@@ -1138,7 +1138,7 @@ function stubVariants(
       onImageError={onImageError}
     />
   );
-  const { rerender } = render(gallery(first));
+  const { rerender, unmount } = render(gallery(first));
   const showNext = () => rerender(gallery(next));
   const image = screen.getByRole("img") as HTMLImageElement;
   const stage = image.parentElement;
@@ -1150,7 +1150,7 @@ function stubVariants(
     new URL((screen.getByRole("img") as HTMLImageElement).src).searchParams.get(
       "size",
     );
-  return { image, stage, reads, shown, showNext };
+  return { image, stage, reads, shown, showNext, unmount };
 }
 
 it("opens on the medium image, steps to large when it is drawn upscaled, and to the original past fit", async () => {
@@ -1329,30 +1329,44 @@ it("steps up to large when the stage grows after opening", async () => {
   await waitFor(() => expect(shown()).toBe("large"));
 });
 
-it("steps up to large when the display gets denser after opening", async () => {
+it("follows each display density change while open, and stops when closed", async () => {
   vi.stubGlobal("devicePixelRatio", 1);
-  const changes: Array<() => void> = [];
-  vi.stubGlobal(
-    "matchMedia",
-    vi.fn(() => ({
+  // A resolution query matches one density, so only its listeners hear a
+  // change away from it.
+  const listeners = new Map<string, Set<() => void>>();
+  vi.stubGlobal("matchMedia", (media: string) => {
+    const watching = listeners.get(media) ?? new Set();
+    listeners.set(media, watching);
+    return {
       matches: false,
       addEventListener: (_: string, listener: () => void) =>
-        changes.push(listener),
-      removeEventListener() {},
-    })),
-  );
-  const { image, shown } = stubVariants({
+        watching.add(listener),
+      removeEventListener: (_: string, listener: () => void) =>
+        watching.delete(listener),
+    };
+  });
+  const changeTo = (density: number) => {
+    const query = `(resolution: ${window.devicePixelRatio}dppx)`;
+    const left = [...(listeners.get(query) ?? [])];
+    vi.stubGlobal("devicePixelRatio", density);
+    act(() => {
+      for (const listener of left) listener();
+    });
+  };
+  const { image, shown, unmount } = stubVariants({
     medium: [1280, 1024],
     large: [2560, 2048],
   });
   fireEvent.load(image);
   await act(async () => {});
+  changeTo(1.25);
+  await act(async () => {});
   expect(shown()).toBe("medium");
-  vi.stubGlobal("devicePixelRatio", 2);
-  act(() => {
-    for (const listener of [...changes]) listener();
-  });
+  changeTo(2);
   await waitFor(() => expect(shown()).toBe("large"));
+  unmount();
+  const watched = [...listeners.values()].filter((set) => set.size > 0);
+  expect(watched).toEqual([]);
 });
 
 it.each([
