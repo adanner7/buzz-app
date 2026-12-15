@@ -60,7 +60,6 @@ it("offers appearance, clock, names and the message and agent preferences, and n
     { key: "agents.remember_mentioned", value: true, saved: true },
     { key: "search.unread_first", value: true, saved: true },
     { key: "search.message_sort", value: "relevance", saved: true },
-    { key: "channels.new_private", value: false, saved: true },
   ] as const;
   type ExpectedKey = (typeof expected)[number]["key"];
   // Keep DeviceSettingKey narrowed to the exact literal union, never `string`.
@@ -335,6 +334,7 @@ it("lets every plugin read and subscribe, and only one that declares host.device
   expect(changed).not.toHaveBeenCalled();
 
   expect(writer.set("appearance.mode", "dark").value).toBe("dark");
+  expect(() => writer.set("channels.new_private", false)).toThrow();
   expect(reader.get("appearance.mode").value).toBe("dark");
   expect(reader.list()[0]).toMatchObject({ value: "dark" });
   expect(changed).toHaveBeenCalledTimes(1);

@@ -224,6 +224,39 @@ it("starts private when new channels default to private", async () => {
   );
 });
 
+it("keeps a private draft until the creator confirms a public override", async () => {
+  setNewChannelsPrivatePreference(true);
+  const user = userEvent.setup();
+  const onCreate = vi.fn(async () => {});
+  render(
+    <CreateChannelDialog
+      {...setupProps()}
+      open
+      onOpenChange={() => {}}
+      onCreate={onCreate}
+    />,
+  );
+  act(() => setNewChannelsPrivatePreference(false));
+  const privacy = screen.getByRole("switch", { name: "Private" });
+  expect(privacy).toBeChecked();
+  await user.click(privacy);
+  expect(
+    screen.getByRole("dialog", { name: "Make channel public?" }),
+  ).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Continue" }));
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "Keep editing" }));
+  await user.type(
+    screen.getByRole("textbox", { name: "Name" }),
+    "public-notes",
+  );
+  await user.click(screen.getByRole("button", { name: "Create channel" }));
+  expect(onCreate).toHaveBeenCalledExactlyOnceWith({
+    name: "public-notes",
+    visibility: "open",
+  });
+});
+
 it("keeps an editable draft after a failed creation, retries it, and forgets it on close", async () => {
   const user = userEvent.setup();
   const onCreate = vi

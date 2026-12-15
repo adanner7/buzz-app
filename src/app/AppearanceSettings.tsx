@@ -633,6 +633,27 @@ export function AppearanceSettings({
               description="New channel opens with Private turned on, so only members you add have access. You can still turn it off before creating a channel."
               checked={newChannelsPrivate.enabled}
               onCheckedChange={setNewChannelsPrivatePreference}
+              feedback={
+                newChannelsPrivate.unsaved && (
+                  <>
+                    <p role="alert">
+                      This choice is active, but could not be saved on this
+                      device.
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() =>
+                        setNewChannelsPrivatePreference(
+                          newChannelsPrivate.enabled,
+                        )
+                      }
+                    >
+                      Retry saving channel privacy preference
+                    </Button>
+                  </>
+                )
+              }
             />
             <SwitchPreferenceRow
               label="Show unread first in search"
@@ -790,22 +811,6 @@ export function AppearanceSettings({
               onClick={() => setOpenLinksInBrowser(linksInBrowser.enabled)}
             >
               Retry saving link preference
-            </Button>
-          </ToastNotice>
-        )}
-        {active && newChannelsPrivate.unsaved && (
-          <ToastNotice
-            title="Channel privacy preference wasn’t saved"
-            description="This choice is active, but could not be saved on this device. Try again."
-          >
-            <Button
-              type="button"
-              size="sm"
-              onClick={() =>
-                setNewChannelsPrivatePreference(newChannelsPrivate.enabled)
-              }
-            >
-              Retry saving channel privacy preference
             </Button>
           </ToastNotice>
         )}
