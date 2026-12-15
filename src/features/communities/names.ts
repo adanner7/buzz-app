@@ -77,3 +77,55 @@ export function saveLocalCommunityName(
   }
   return name || undefined;
 }
+
+/** The community's address as a person reads it: host and any port. */
+function communityAddress(id: string) {
+  try {
+    return new URL(communityDestination(id).url).host;
+  } catch {
+    return id;
+  }
+}
+
+/** The first DNS label of an address. An IP address has no such label, so it
+ * stays whole; a dotless host such as `localhost` is already its own label. */
+function shortAddress(address: string) {
+  const host = address.replace(/:\d+$/, "");
+  if (host.startsWith("[") || /^\d+(?:\.\d+){3}$/.test(host)) return address;
+  return host.split(".")[0] || address;
+}
+
+/**
+ * Switcher labels, one per membership id. A real name wins: this device's
+ * name, the published one, or a joined name that isn't just the host.
+ * Otherwise the row shows the address's first label, lowercase. Rows whose
+ * short label would match another row's label show their full address.
+ */
+export function communitySwitcherLabels(
+  memberships: readonly Pick<
+    Membership,
+    "id" | "name" | "publishedName" | "localName"
+  >[],
+): ReadonlyMap<string, string> {
+  const rows = memberships.map((membership) => {
+    const address = communityAddress(membership.id);
+    const short = shortAddress(address).toLowerCase();
+    const joined = membership.name.trim();
+    const named =
+      membership.localName ||
+      membership.publishedName ||
+      (joined &&
+      ![address, address.replace(/:\d+$/, "")].includes(joined.toLowerCase())
+        ? joined
+        : undefined);
+    return { id: membership.id, address, label: named ?? short, named };
+  });
+  const counts = new Map<string, number>();
+  for (const { label } of rows) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return new Map(
+    rows.map(({ id, address, label, named }) => [
+      id,
+      !named && (counts.get(label) ?? 0) > 1 ? address : label,
+    ]),
+  );
+}

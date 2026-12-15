@@ -5,6 +5,7 @@ import { createCommunities, type Communities } from "./service";
 import {
   communityActionLabel,
   communityName,
+  communitySwitcherLabels,
   localCommunityNameKey,
   publishedCommunityName,
 } from "./names";
@@ -227,4 +228,31 @@ it("ignores an old membership's metadata response after removal and rejoin at th
     .memberships.find((entry) => entry.id === origin);
   expect(rejoined?.publishedName).toBeUndefined();
   expect(rejoined?.name).toBe("Rejoined default");
+});
+
+it("labels switcher rows by name, else the address's first part, and spells out clashes", () => {
+  const labels = communitySwitcherLabels([
+    {
+      id: "https://honeycomb.communities.buzz.xyz",
+      name: "honeycomb.communities.buzz.xyz",
+    },
+    { id: "https://secondary.example", name: "Secondary" },
+    {
+      id: "https://garden.example",
+      name: "garden.example",
+      publishedName: "Garden Club",
+    },
+    {
+      id: "https://mobile.communities.buzz.xyz",
+      name: "mobile.communities.buzz.xyz",
+    },
+    { id: "https://mobile.public.example", name: "mobile.public.example" },
+  ]);
+  expect([...labels.values()]).toEqual([
+    "honeycomb",
+    "Secondary",
+    "Garden Club",
+    "mobile.communities.buzz.xyz",
+    "mobile.public.example",
+  ]);
 });

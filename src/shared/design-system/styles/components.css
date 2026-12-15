@@ -3354,6 +3354,23 @@
   .buzz-popover-popup[data-padding="list"] .navigation-item {
     border-radius: var(--floating-inner-radius);
   }
+  /* A fit list sizes from its rows, so its rows can't size from it: a
+     percentage width there is circular, and WebKit keeps a wider earlier
+     width. The list stretches its rows as a column instead, which also
+     stretches buttons that would otherwise shrink to their label. */
+  .buzz-popover-popup[data-size="fit"][data-padding="list"] {
+    display: flex;
+    flex-direction: column;
+  }
+  .buzz-popover-popup[data-size="fit"][data-padding="list"] .navigation-item {
+    flex: 1 1 auto;
+    width: auto;
+  }
+  /* The column scrolls past its max height rather than squeezing rows. */
+  .buzz-popover-popup[data-size="fit"][data-padding="list"] > *,
+  .buzz-popover-popup[data-size="fit"][data-padding="list"] > .navigation-item {
+    flex: none;
+  }
   .buzz-popover-popup[data-padding="none"] {
     --floating-inset: 0px;
     padding: 0;
