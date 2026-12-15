@@ -72,14 +72,12 @@ describe("archive countdown", () => {
     expect(changesIn(7 * DAY)).toBe(4 * DAY);
   });
 
-  it("counts down in the two largest units, then says soon", () => {
-    expect(label(2 * DAY + 4 * HOUR + 30 * MINUTE)).toBe(
-      "Archives in 2 days 4 hours",
-    );
+  it("counts down in one whole unit, rounded down, then says soon", () => {
+    expect(label(2 * DAY + 4 * HOUR + 30 * MINUTE)).toBe("Archives in 2 days");
+    expect(label(3 * DAY - 1)).toBe("Archives in 2 days");
     expect(label(DAY + 5 * MINUTE)).toBe("Archives in 1 day");
-    expect(label(3 * HOUR + 20 * MINUTE + 59_000)).toBe(
-      "Archives in 3 hours 20 minutes",
-    );
+    expect(label(DAY - 1)).toBe("Archives in 23 hours");
+    expect(label(3 * HOUR + 20 * MINUTE + 59_000)).toBe("Archives in 3 hours");
     expect(label(HOUR)).toBe("Archives in 1 hour");
     expect(label(12 * MINUTE + 30_000)).toBe("Archives in 12 minutes");
     expect(label(59_000)).toBe("Archives in less than a minute");
@@ -88,9 +86,14 @@ describe("archive countdown", () => {
     expect(label(-3 * HOUR)).toBe("Archives soon");
   });
 
-  it("changes next when the shown hour or minute rolls over", () => {
-    expect(changesIn(2 * DAY + 4 * HOUR + 30 * MINUTE)).toBe(30 * MINUTE + 1);
-    expect(changesIn(3 * HOUR + 20 * MINUTE + 15_000)).toBe(15_001);
+  it("changes next when the shown day, hour or minute rolls over", () => {
+    expect(changesIn(2 * DAY + 4 * HOUR + 30 * MINUTE)).toBe(
+      4 * HOUR + 30 * MINUTE + 1,
+    );
+    expect(changesIn(3 * HOUR + 20 * MINUTE + 15_000)).toBe(
+      20 * MINUTE + 15_001,
+    );
+    expect(changesIn(12 * MINUTE + 15_000)).toBe(15_001);
     expect(changesIn(30_000)).toBe(30_001);
     expect(changesIn(-1)).toBe(Number.POSITIVE_INFINITY);
   });

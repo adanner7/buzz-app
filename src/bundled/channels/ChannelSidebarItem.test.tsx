@@ -656,7 +656,7 @@ it("shows a temporary channel's clock once cleanup is three days away and yields
     const marker = screen.getByRole("img", { name: "Archives in 3 days" });
     // The row's accessible name follows the countdown, not only its hint.
     act(() => vi.advanceTimersByTime(3_600_000));
-    expect(marker).toHaveAccessibleName("Archives in 2 days 23 hours");
+    expect(marker).toHaveAccessibleName("Archives in 2 days");
     // Metadata inside the select surface, not a separate control.
     expect(marker.closest("button")).toHaveAttribute(
       "data-channel-id",

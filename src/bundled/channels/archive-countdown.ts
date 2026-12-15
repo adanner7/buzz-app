@@ -50,28 +50,23 @@ export function archiveCountdownChangesAt(
   const remaining = deadline - now;
   if (remaining > warning) return deadline - warning;
   if (remaining <= 0) return Number.POSITIVE_INFINITY;
-  // The label rounds down by hours while a day or more remains, by minutes
-  // below that; it changes once remaining drops below the current multiple.
-  const step = remaining >= DAY_MS ? HOUR_MS : MINUTE_MS;
+  // The label rounds down to its one unit; it changes once remaining drops
+  // below the current multiple.
+  const step =
+    remaining >= DAY_MS ? DAY_MS : remaining >= HOUR_MS ? HOUR_MS : MINUTE_MS;
   return deadline - Math.floor(remaining / step) * step + 1;
 }
 
-/** The two largest units of days, hours and minutes, rounded down. */
+/** The largest whole unit of days, hours or minutes, rounded down so it never
+ * promises more time than is left. */
 function remainingLabel(remaining: number) {
-  if (remaining < MINUTE_MS) return "less than a minute";
-  const days = Math.floor(remaining / DAY_MS);
-  const hours = Math.floor((remaining % DAY_MS) / HOUR_MS);
-  const minutes = Math.floor((remaining % HOUR_MS) / MINUTE_MS);
-  const parts =
-    days > 0
-      ? [unit(days, "day"), unit(hours, "hour")]
-      : hours > 0
-        ? [unit(hours, "hour"), unit(minutes, "minute")]
-        : [unit(minutes, "minute")];
-  return parts.filter(Boolean).join(" ");
+  if (remaining >= DAY_MS) return unit(remaining, DAY_MS, "day");
+  if (remaining >= HOUR_MS) return unit(remaining, HOUR_MS, "hour");
+  if (remaining >= MINUTE_MS) return unit(remaining, MINUTE_MS, "minute");
+  return "less than a minute";
 }
 
-function unit(count: number, name: string) {
-  if (count === 0) return "";
+function unit(remaining: number, size: number, name: string) {
+  const count = Math.floor(remaining / size);
   return `${count} ${name}${count === 1 ? "" : "s"}`;
 }
