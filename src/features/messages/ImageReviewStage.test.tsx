@@ -1243,6 +1243,22 @@ it("reports the image when the original and the variant it replaced both fail", 
   expect(onImageError).toHaveBeenCalledOnce();
 });
 
+it("goes back to medium when large and then the original fail on stage", async () => {
+  vi.stubGlobal("devicePixelRatio", 2);
+  const onImageError = vi.fn();
+  const { image, shown } = stubVariants(
+    { medium: [1280, 1024] },
+    { onImageError },
+  );
+  fireEvent.load(image);
+  await waitFor(() => expect(shown()).toBe("large"));
+  fireEvent.error(image);
+  expect(shown()).toBe("original");
+  fireEvent.error(image);
+  expect(shown()).toBe("medium");
+  expect(onImageError).not.toHaveBeenCalled();
+});
+
 it("zooms by the original's measured pixels once it is drawn, not the sender's size", async () => {
   vi.stubGlobal("devicePixelRatio", 1);
   const { image, shown } = stubVariants(

@@ -20,7 +20,8 @@ type Detail = {
   upscaled: boolean;
   /** The file on stage is already the original's pixels. */
   complete: boolean;
-  /** The level to return to if the original fails to load on stage. */
+  /** The level drawn before the one on stage, to return to if the original
+   * fails to load on stage. */
   fallback?: number;
   /** The original failed to load, so the stage keeps the file it has, or
    * reports the image unavailable when there is none. */
@@ -59,7 +60,7 @@ export function useImageDetail(
   usePreload(target > current.shown ? levels[target] : undefined, () =>
     setDetail((value) =>
       value.key === key && value.shown < target
-        ? { ...value, shown: target, upscaled: false }
+        ? { ...value, shown: target, upscaled: false, fallback: value.shown }
         : value,
     ),
   );

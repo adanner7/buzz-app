@@ -17,7 +17,8 @@ const BASE_MAX_ZOOM = 4;
 // Bounds the zoom a wrong sender-supplied size can ask for before the
 // original arrives to correct it.
 const MAX_ZOOM = 32;
-// Large images may reach 200% of their intrinsic pixels, past the base limit.
+// Large images may reach 200% of their intrinsic pixels, past the base limit,
+// but no more than MAX_ZOOM times fit, so very long strips stop short of it.
 const maxZoomFor = (fit: number | undefined) =>
   fit ? Math.min(MAX_ZOOM, Math.max(BASE_MAX_ZOOM, 2 / fit)) : BASE_MAX_ZOOM;
 const clamp = (value: number, limit: number) =>
