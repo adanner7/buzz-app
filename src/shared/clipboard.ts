@@ -3,10 +3,10 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 let clipboardWrites = 0;
 
 /** Marks that a copy is starting and returns its place in line. Every write
- * here and every `copy` or `cut` event counts, so a copy that finishes late
- * can check `isLatestClipboardWrite` and drop itself instead of replacing what
- * the user copied since. A write made through a path outside this file calls
- * it too. */
+ * here, every `copy` or `cut` event and the window losing focus (the user may
+ * copy in another app) counts, so a copy that finishes late can check
+ * `isLatestClipboardWrite` and drop itself instead of replacing what the user
+ * copied since. A write made through a path outside this file calls it too. */
 export function noteClipboardWrite(): number {
   return ++clipboardWrites;
 }
@@ -20,6 +20,8 @@ export function isLatestClipboardWrite(token: number): boolean {
 if (typeof window !== "undefined") {
   for (const type of ["copy", "cut"])
     window.addEventListener(type, noteClipboardWrite, true);
+  // Not capture: that would count focus moving between the page's own fields.
+  window.addEventListener("blur", noteClipboardWrite);
 }
 
 /** Copies plain text. The macOS app has the host write it: WebKit rejects a
@@ -64,9 +66,16 @@ export function writeClipboardPendingText(
   const blob = text.then(
     (resolved) => new Blob([resolved], { type: "text/plain" }),
   );
-  const write = navigator.clipboard.write([
-    new ClipboardItem({ "text/plain": blob }),
-  ]);
+  let write: Promise<void>;
+  try {
+    write = navigator.clipboard.write([
+      new ClipboardItem({ "text/plain": blob }),
+    ]);
+  } catch {
+    // An engine that refuses a pending entry writes the text once it is read.
+    blob.catch(() => undefined);
+    return text.then(writePlainText);
+  }
   return Promise.all([write, blob]).then(() => undefined);
 }
 

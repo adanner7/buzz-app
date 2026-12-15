@@ -120,7 +120,7 @@ export type FileCardAction = Readonly<{
          * anything but a string, or the write fails. The button stays
          * disabled until the promise settles, so one that never settles
          * leaves it that way. A copy that finishes after the card is gone,
-         * or after another file card's copy began, is dropped. */
+         * after any newer copy in Buzz, or after Buzz lost focus, is dropped. */
         copy(): string | Promise<string>;
         onClick?: undefined;
       }>

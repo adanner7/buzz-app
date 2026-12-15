@@ -18,7 +18,10 @@ import {
 } from "./native-download";
 import { FileAttachment, formatFileSize } from "./FileAttachment";
 import { copyNativeImage } from "./native-image-copy";
-import { writeClipboardText } from "../../shared/clipboard";
+import {
+  writeClipboardRichText,
+  writeClipboardText,
+} from "../../shared/clipboard";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
@@ -54,6 +57,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -312,8 +316,10 @@ it("refuses presses while a copy is pending", async () => {
 it.each([
   ["another card's copy", ["beta"]],
   ["a link copied elsewhere", ["link"]],
+  ["a message copied", []],
   ["a native image copied", []],
   ["a selection copied from the page", []],
+  ["Buzz losing focus", []],
   ["its own card leaving", []],
 ])("drops a slow copy after %s", async (interruption, written) => {
   let finishAlpha: (text: string) => void = () => {};
@@ -326,30 +332,42 @@ it.each([
       action={{ label: `Copy ${name}`, icon: <span />, copy }}
     />
   );
-  const alpha = render(
-    card(
-      "alpha.md",
-      () => new Promise<string>((resolve) => (finishAlpha = resolve)),
-    ),
-    { wrapper: ToastProvider },
+  const alpha = card(
+    "alpha.md",
+    () => new Promise<string>((resolve) => (finishAlpha = resolve)),
   );
+  // One provider for every card, as in the app, so a late toast would show.
+  const view = render(<ToastProvider>{alpha}</ToastProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Copy alpha.md" }));
-  if (interruption === "its own card leaving") alpha.unmount();
+  if (interruption === "its own card leaving")
+    view.rerender(<ToastProvider>{null}</ToastProvider>);
   else if (interruption === "a selection copied from the page")
     fireEvent.copy(document.body);
+  else if (interruption === "Buzz losing focus") fireEvent.blur(window);
   else if (interruption === "a link copied elsewhere")
     await writeClipboardText("link");
-  else if (interruption === "a native image copied")
+  else if (interruption === "a message copied") {
+    // A rich copy writes items; the card already chose its path at the click.
+    vi.stubGlobal("ClipboardItem", class {});
+    Object.assign(navigator.clipboard, { write: vi.fn(async () => {}) });
+    await writeClipboardRichText("message", "<p>message</p>");
+  } else if (interruption === "a native image copied")
     await copyNativeImage("https://relay.test/image.png");
   else {
-    render(
-      card("beta.md", async () => "beta"),
-      { wrapper: ToastProvider },
+    view.rerender(
+      <ToastProvider>
+        {alpha}
+        {card("beta.md", async () => "beta")}
+      </ToastProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Copy beta.md" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("beta"));
   }
-  await act(async () => finishAlpha("alpha"));
+  // Lets the dropped copy settle, so a toast it raised would be showing.
+  await act(async () => {
+    finishAlpha("alpha");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   expect(writeText.mock.calls).toEqual(written.map((text) => [text]));
   expect(screen.queryByText("Couldn’t copy. Try again.")).toBeNull();
 });
