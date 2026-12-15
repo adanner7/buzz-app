@@ -1,8 +1,20 @@
 diff --git a/dist/core.esm.js b/dist/core.esm.js
-index 1577c253774e3c37eafa4f267f1944426deee405..dd619126ab37a55d3e9bbf7ee69a8558e0e07736 100644
+index 3cc765e96338bfac3d3d8ee540925833513af367..24658e5532801cb72ccfa8afd416c59d94bb3a07 100644
 --- a/dist/core.esm.js
 +++ b/dist/core.esm.js
-@@ -2994,7 +2994,12 @@ const DndContext = /*#__PURE__*/memo(function DndContext(_ref) {
+@@ -1814,7 +1814,10 @@ function useAutoScroller(_ref) {
+ 
+     const scrollLeft = scrollSpeed.current.x * scrollDirection.current.x;
+     const scrollTop = scrollSpeed.current.y * scrollDirection.current.y;
+-    scrollContainer.scrollBy(scrollLeft, scrollTop);
++    // WebKit's page and compositor round a fractional scrollBy differently and
++    // drift apart, so the list is painted away from where it responds.
++    const whole = value => Math.sign(value) * Math.ceil(Math.abs(value));
++    scrollContainer.scrollBy(whole(scrollLeft), whole(scrollTop));
+   }, []);
+   const sortedScrollableAncestors = useMemo(() => order === TraversalOrder.TreeOrder ? [...scrollableAncestors].reverse() : scrollableAncestors, [order, scrollableAncestors]);
+   useEffect(() => {
+@@ -2994,7 +2997,12 @@ const DndContext = /*#__PURE__*/memo(function DndContext(_ref) {
    // window scroll delta
  
    const appliedTranslate = usesDragOverlay ? modifiedTranslate : add(modifiedTranslate, activeNodeScrollDelta);
