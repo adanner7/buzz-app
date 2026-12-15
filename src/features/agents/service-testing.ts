@@ -113,6 +113,8 @@ export function fakeRelay(origin = "https://relay.example.test") {
     ),
   };
   let status = "connected";
+  /** A wake check's probe the socket has not answered yet. */
+  let checking = false;
   /** Where the viewer's channel discovery is. */
   let listStatus: "loading" | "ready" = "ready";
   /** Channels the session does not know yet, attended or not. */
@@ -227,6 +229,7 @@ export function fakeRelay(origin = "https://relay.example.test") {
       // Each channel of the list is live while connected, unless `unrouted`.
       snapshot: () => ({
         status,
+        ...(checking ? { checking: true } : {}),
         routes:
           status === "connected"
             ? rows
@@ -244,6 +247,12 @@ export function fakeRelay(origin = "https://relay.example.test") {
         return () => statuses.delete(listener);
       },
     },
+    /** Sends a probe the test answers with `live`. */
+    checkLive: vi.fn(() => {
+      if (status !== "connected" || checking) return;
+      checking = true;
+      for (const listener of statuses) listener();
+    }),
     subscribeLive(listener: LiveListener, options?: { replay?: boolean }) {
       const listeners = options?.replay ? replays : live;
       listeners.add(listener);
@@ -326,6 +335,13 @@ export function fakeRelay(origin = "https://relay.example.test") {
     /** The NIP-11 community ID the next connected session's transport reads. */
     readsCommunity(id: string | undefined) {
       communityId = id;
+    },
+    /** Sets the live socket's state, as a probe answer, a check that timed
+     * out or a reconnect does. */
+    live(next: { status?: string; checking?: boolean }) {
+      status = next.status ?? status;
+      checking = next.checking ?? checking;
+      for (const listener of statuses) listener();
     },
     /** Drops and restores the socket inside the same session, as live.ts does. */
     recover() {

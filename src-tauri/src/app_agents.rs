@@ -1281,9 +1281,33 @@ async fn signed_read(
         .body(bytes)
         .send()
         .await
-        .map_err(|_| "Agent read failed")?;
+        .map_err(|error| read_failed(&error))?;
     let status = response.status();
-    Ok((status, bounded(response, READ_LIMIT).await?))
+    let body = match bounded(response, READ_LIMIT).await {
+        Ok(body) => body,
+        Err(Body::Cut(error)) if status.is_success() => return Err(read_failed(&error)),
+        // A refusal stays one, even when its reason cannot be read.
+        Err(Body::Cut(_)) => Vec::new(),
+        Err(error) => return Err(error.into()),
+    };
+    Ok((status, body))
+}
+
+/// A read the network cut off, before or during the response. The prefix is
+/// what the runner retries on, so it never names a refusal.
+fn read_failed(error: &reqwest::Error) -> String {
+    format!("Agent read failed: {}", cause(error))
+}
+
+/// `error` and every error under it, which reqwest's own text leaves out.
+fn cause(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(next) = source {
+        text = format!("{text}: {next}");
+        source = next.source();
+    }
+    text
 }
 
 /// Searches the agent's community for profiles whose `name` or `display_name`
@@ -1508,7 +1532,7 @@ pub(crate) async fn app_agent_media(
         .header("x-auth-tag", &agent.auth)
         .send()
         .await
-        .map_err(|_| "Agent media request failed")?;
+        .map_err(|error| format!("Agent media request failed: {}", cause(&error)))?;
     let result = save_media_admitted(&agent, &url, response, &dir, Some(&evidence)).await;
     evidence.commit(false, || result)
 }
@@ -1556,7 +1580,7 @@ async fn save_media_admitted(
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| "Agent media request failed")?
+        .map_err(|error| format!("Agent media request failed: {}", cause(&error)))?
     {
         size += chunk.len() as u64;
         if size > MEDIA_FILE_LIMIT {
@@ -1639,7 +1663,8 @@ fn client() -> Result<&'static reqwest::Client, String> {
             reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(10))
-                // A connection idle across sleep may be dead; open a new one.
+                // A connection idle 30s may be dead; open a new one. The clock
+                // stops while the machine sleeps, so time asleep is not counted.
                 .pool_idle_timeout(Duration::from_secs(30))
                 .build()
         })
@@ -1651,11 +1676,26 @@ fn client() -> Result<&'static reqwest::Client, String> {
 /// `canvas-limits.ts`, which sizes Canvas history pages to fit it.
 const READ_LIMIT: usize = 8 * 1024 * 1024;
 
-async fn bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
+/// Why a response body could not be read whole.
+enum Body {
+    Cut(reqwest::Error),
+    TooLarge,
+}
+
+impl From<Body> for String {
+    fn from(error: Body) -> Self {
+        match error {
+            Body::Cut(_) => "Agent request failed".into(),
+            Body::TooLarge => "Agent response is too large".into(),
+        }
+    }
+}
+
+async fn bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, Body> {
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| "Agent request failed")? {
+    while let Some(chunk) = response.chunk().await.map_err(Body::Cut)? {
         if body.len() + chunk.len() > limit {
-            return Err("Agent response is too large".into());
+            return Err(Body::TooLarge);
         }
         body.extend_from_slice(&chunk);
     }
@@ -2969,6 +3009,17 @@ mod tests {
             assert_eq!(body.map(|b| b.len()).ok(), admitted.then_some(size));
             server.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn read_failed_names_the_cause_reqwest_hides() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let error = reqwest::get(&url).await.unwrap_err();
+        let text = read_failed(&error);
+        assert!(text.starts_with("Agent read failed: "));
+        assert!(text.len() > format!("Agent read failed: {error}").len());
     }
 }
 

@@ -2,6 +2,7 @@ import { createAgentWorkspaces } from "./agent-workspaces";
 import { connectExternalAgent } from "./external-bridge";
 import { MODEL_FIELDS, resolveModelRoute, routable } from "./model-routing";
 import { hasMember } from "../relay/membership";
+import { wakeGap } from "../relay/wake-gap";
 import { followUpQueue } from "../messages/follow-up-queue";
 import type {
   AgentModelSettingsContext,
@@ -1222,6 +1223,11 @@ export class AgentsService extends Service implements Agents {
       },
       ready: (key) => this.ready(key),
       reloading: (key) => this.reloading(key),
+      online: (agent) => {
+        const live = this.bindingOf(agent)?.session.live.snapshot();
+        return live?.status === "connected" && !live.checking;
+      },
+      recheck: (agent, signal) => this.recheck(agent, signal),
       settle: async (agent, signal, gateway) => {
         const reloading = this.reloading(agent.key);
         if (reloading)
@@ -1938,8 +1944,14 @@ export class AgentsService extends Service implements Agents {
       this.watch();
       void this.refresh();
       this.updateClassifier();
-      // Wakes each runner, which starts any timer that is due.
+      // Wakes each runner, which starts any timer that is due. After a sleep,
+      // each live socket must answer a probe first (`online`), whichever of
+      // this tick and the relay's own wake tick runs first.
+      const woke = wakeGap();
       const tick = setInterval(() => {
+        if (woke())
+          for (const { binding } of this.bound.values())
+            binding?.session.checkLive();
         runnersOf(this).tick();
         this.reconnect();
         this.announce();
@@ -8185,6 +8197,33 @@ export class AgentsService extends Service implements Agents {
     );
   }
   /** The agent, while its community's session is live to run it in. */
+  /** Asks the agent's live socket to prove itself now, even if a probe
+   * answered moments ago, and resolves once it is connected and answered, or
+   * rejects when `signal` aborts. */
+  private recheck(agent: Agent, signal: AbortSignal) {
+    const session = this.bindingOf(agent)?.session;
+    if (!session) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const online = () => {
+        const live = session.live.snapshot();
+        return live.status === "connected" && !live.checking;
+      };
+      const end = (settle: () => void) => {
+        stop();
+        signal.removeEventListener("abort", aborted);
+        settle();
+      };
+      const aborted = () => end(() => reject(signal.reason));
+      // Subscribed first, so an answer that comes at once is not missed.
+      const stop = session.live.subscribe(() => {
+        if (online()) end(resolve);
+      });
+      if (signal.aborted) return aborted();
+      signal.addEventListener("abort", aborted, { once: true });
+      session.checkLive(true);
+      if (online()) end(resolve);
+    });
+  }
   private ready(key: AgentKey) {
     const agent = this.agent(key);
     return agent && this.bindingOf(agent) ? agent : undefined;
@@ -8564,6 +8603,7 @@ export class AgentsService extends Service implements Agents {
     connection: Connection,
   ) {
     let connected = session.live.snapshot().status === "connected";
+    let proven = connected && !session.live.snapshot().checking;
     const since = connection.start;
     if (connected) Object.assign(connection, { epoch: 1, since });
     const heard = (agent: Agent) => originOf(agent.relay) === origin;
@@ -8584,6 +8624,10 @@ export class AgentsService extends Service implements Agents {
         void this.moveTeams(origin, true);
       }
       connected = now;
+      // Timers held while the socket was unproven start now, not next tick.
+      const wasProven = proven;
+      proven = now && !session.live.snapshot().checking;
+      if (proven && !wasProven) runnersOf(this).tick();
       runnersOf(this).catchUp(false);
     });
     // A roster the relay confirms decides the events held for it.

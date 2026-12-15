@@ -1393,6 +1393,8 @@ it("replaces a socket that looks open but does not answer a wake check", async (
     await vi.advanceTimersByTimeAsync(20_000);
     h.owner.check?.();
     expect(h.first.probes()).toHaveLength(1);
+    // Until it answers, `connected` is unproven.
+    expect(h.callbacks.state.mock.lastCall?.[0].checking).toBe(true);
     // A frame handled now may have waited through the sleep: it is no answer.
     await h.first.receive(["NOTICE", "queued before sleep"]);
     await vi.advanceTimersByTimeAsync(LIVE_CHECK_TIMEOUT_MS - 1);
@@ -1405,6 +1407,7 @@ it("replaces a socket that looks open but does not answer a wake check", async (
       status: "retrying",
       error: "Live connection did not answer a wake check",
     });
+    expect(h.callbacks.state.mock.lastCall?.[0].checking).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1000);
     expect(h.sockets).toHaveLength(2);
   } finally {
@@ -1421,11 +1424,21 @@ it("keeps a socket that answers a wake check, and skips one it just heard", asyn
     await h.first.auth();
     for (const [, id] of h.first.requests())
       await h.first.receive(["EOSE", id]);
-    // Not yet admitted sockets and relay cooldowns send no probe.
+    // A relay cooldown sends no probe, but the socket stays unproven until
+    // the cooldown lets it ask: nothing may treat it as checked meanwhile.
     admission.pause(10);
     h.owner.check?.();
     expect(h.first.probes()).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(11_000);
+    expect(h.callbacks.state.mock.lastCall?.[0].checking).toBe(true);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(h.first.probes()).toHaveLength(0);
+    expect(h.callbacks.state.mock.lastCall?.[0].checking).toBe(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(h.first.probes()).toHaveLength(1);
+    // The same socket's answer proves it again.
+    await vi.waitFor(() =>
+      expect(h.callbacks.state.mock.lastCall?.[0].checking).toBeUndefined(),
+    );
     h.owner.check?.();
     expect(h.first.probes()).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(LIVE_CHECK_TIMEOUT_MS);

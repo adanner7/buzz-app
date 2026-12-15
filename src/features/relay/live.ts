@@ -243,6 +243,9 @@ export type LiveSnapshot = Readonly<{
   /** This community admitted the socket through its own federated (NIP-FI)
    * authorization, not merely a relay that let it in. */
   federated?: true;
+  /** A wake or network check sent a probe this socket has not answered yet:
+   * it may have died while the machine slept, so `connected` is unproven. */
+  checking?: true;
 }>;
 /** Transport provenance, not a history-completeness claim or permission to alert. */
 export type LiveProvenance = Readonly<{
@@ -826,6 +829,7 @@ export function subscribeRelayTraffic(
         routes: freezeArray([...next.values()]),
         ...(connectionError ? { error: connectionError } : {}),
         ...(federated ? { federated: true as const } : {}),
+        ...(checkDeadline ? { checking: true as const } : {}),
       }),
     );
     // A history replay that ended without its EOSE (it failed, stopped or no
@@ -1960,9 +1964,12 @@ export function subscribeRelayTraffic(
           admission.pause(hint ? Math.min(Number(hint[1]), 86400) : 5);
         }
         probe = undefined;
-        clearTimeout(checkDeadline);
-        checkDeadline = undefined;
         answeredAt = Date.now();
+        if (checkDeadline) {
+          clearTimeout(checkDeadline);
+          checkDeadline = undefined;
+          notify();
+        }
         return;
       }
       if (
@@ -2458,7 +2465,7 @@ export function subscribeRelayTraffic(
     };
   }
   connect();
-  return {
+  const live: LiveSubscription = {
     syncArtifacts(filter, sink) {
       const sync: SyncWire = { filter, sink };
       if (closed) {
@@ -2726,15 +2733,26 @@ export function subscribeRelayTraffic(
       } else connect();
     },
     check(network = false) {
-      // A socket not yet admitted has its own deadline; a cooldown forbids requests.
-      if (closed || !authenticated || checkDeadline || admission.delay())
-        return;
+      // A socket not yet admitted has its own deadline.
+      if (closed || !authenticated || checkDeadline) return;
       if (!network && Date.now() - answeredAt < LIVE_CHECK_FRESH_MS) return;
+      // A cooldown forbids the probe, not the doubt: the socket stays
+      // unproven (`checking`) until the cooldown lets it ask.
+      const delay = admission.delay();
+      if (delay > 0) {
+        checkDeadline = setTimeout(() => {
+          checkDeadline = undefined;
+          live.check?.(true);
+        }, delay);
+        notify();
+        return;
+      }
       sendProbe();
       checkDeadline = setTimeout(() => {
         checkDeadline = undefined;
         unresponsive?.("Live connection did not answer a wake check");
       }, LIVE_CHECK_TIMEOUT_MS);
+      notify();
     },
     dispose() {
       if (closed) return;
@@ -2752,4 +2770,5 @@ export function subscribeRelayTraffic(
         sync.sink.closed("unsupported: relay session disposed");
     },
   };
+  return live;
 }
