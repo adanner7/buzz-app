@@ -9,7 +9,7 @@ license = "Apache-2.0"
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 # Released Mesh 0.79.0, including the virtual-chat and peer-forwarding fixes.
-mesh-llm-embedded-runtime = { git = "https://github.com/Mesh-LLM/mesh-llm.git", rev = "e8c9e7fba8bf88b3fa65a4187862d1147dce372c", default-features = false }
+mesh-llm-embedded-runtime = { git = "https://github.com/Mesh-LLM/mesh-llm.git", rev = "fc2fb2b9566d0d10bc10d862d340356186d39255", default-features = false }
 
 mesh-llm-host-runtime = { git = "https://github.com/Mesh-LLM/mesh-llm.git", rev = "e8c9e7fba8bf88b3fa65a4187862d1147dce372c", default-features = false, features = ["dynamic-native-runtime"] }
 mesh-llm-events = { git = "https://github.com/Mesh-LLM/mesh-llm.git", rev = "e8c9e7fba8bf88b3fa65a4187862d1147dce372c" }
