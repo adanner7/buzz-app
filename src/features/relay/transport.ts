@@ -71,6 +71,8 @@ import { createHostAdmission } from "./host-admission";
 import { communityDestination, relayOrigin } from "../communities/destination";
 import {
   admittedApiRequest,
+  type ApiWork,
+  type FailureReason,
   ApiPaused,
   ApiNotSent,
   readApiFailure,
@@ -1134,18 +1136,16 @@ export async function connectBrokerTransport(
     ...(session.artifactSync === true ? { artifactSync: true as const } : {}),
     ...(session.artifactSummaries === true
       ? {
-          artifactSummaries: createArtifactSummaryReader(
-            (filter, signal, priority) =>
-              fetch(`${endpoint}/query`, {
-                method: "POST",
-                credentials: "same-origin",
-                headers: {
-                  "Content-Type": "application/json",
-                  "X-Buzz-Read-Priority": priority,
-                },
-                body: JSON.stringify([filter]),
-                signal,
-              }),
+          artifactSummaries: createArtifactSummaryReader((filter, signal) =>
+            fetch(`${endpoint}/query`, {
+              method: "POST",
+              credentials: "same-origin",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify([filter]),
+              signal,
+            }),
           ),
         }
       : {}),
@@ -1311,7 +1311,6 @@ export async function connectBrokerTransport(
                 credentials: "same-origin",
                 headers: {
                   "Content-Type": "application/json",
-                  "X-Buzz-Read-Priority": priority,
                 },
                 body: JSON.stringify(
                   readSnapshotFilter(session.viewer as string),
@@ -1636,7 +1635,6 @@ export async function connectBrokerTransport(
                 credentials: "same-origin",
                 headers: {
                   "Content-Type": "application/json",
-                  "X-Buzz-Read-Priority": "background",
                 },
                 body: JSON.stringify(
                   channelIds.map((channelId) => ({
@@ -1664,7 +1662,6 @@ export async function connectBrokerTransport(
           credentials: "same-origin",
           headers: {
             "Content-Type": "application/json",
-            "X-Buzz-Read-Priority": priority,
           },
           body: JSON.stringify({ query, limit, page }),
           signal,
@@ -1691,7 +1688,6 @@ export async function connectBrokerTransport(
           credentials: "same-origin",
           headers: {
             "Content-Type": "application/json",
-            "X-Buzz-Read-Priority": priority,
           },
           body: JSON.stringify(filters),
           signal: signal ?? null,
@@ -1710,18 +1706,6 @@ export async function connectBrokerTransport(
 }
 
 const signedAdmissions = createHostAdmission();
-/** A native purpose-bound read shares signed HTTP capacity and server cooldowns. */
-export function admittedSignedWorkflowRead(
-  origin: string,
-  viewer: string,
-  request: () => Promise<Response>,
-  signal: AbortSignal,
-): Promise<Response> {
-  const lane = signedAdmissions(relayOrigin(origin), viewer).api;
-  return lane.prepare(() =>
-    admitSignedRequest(origin, viewer, request, signal),
-  );
-}
 
 /** The broker's single-segment routes for `/buzz/v1`: the list read keeps
  * its query; the write has none. */
@@ -1731,21 +1715,21 @@ function brokerActivityPath(endpoint: string, path: string) {
   if (query === undefined) throw new Error("Invalid relay read state path");
   return `${endpoint}/activity${query}`;
 }
-export const admitSignedRequest = (
+/** A native signed request shares the principal's signing bound and cooldowns. */
+export function admitSignedRequest(
   origin: string,
   viewer: string,
   request: () => Promise<Response>,
   signal?: AbortSignal,
-  priority: "foreground" | "background" = "foreground",
-  reason?: Parameters<typeof admittedApiRequest>[4],
-) =>
-  admittedApiRequest(
-    signedAdmissions(relayOrigin(origin), viewer).api,
-    request,
-    signal,
-    priority,
-    reason,
+  reason?: FailureReason,
+  kind: ApiWork = "request",
+) {
+  const lane = signedAdmissions(relayOrigin(origin), viewer).api;
+  return lane.prepare(
+    () => admittedApiRequest(lane, request, signal, reason),
+    kind,
   );
+}
 /** NIP-98 signed reads and writes through a host that owns the signer and authenticates each HTTP request. Reads and writes use the same identity and relay scope. */
 export async function connectSignedTransport(
   signer: Signer,
@@ -1784,7 +1768,7 @@ export async function connectSignedTransport(
           profiling,
           "presence",
           lane,
-          "background",
+          "request",
           true,
         );
         if (!response.ok) {
@@ -1865,7 +1849,7 @@ export async function connectSignedTransport(
             profiling,
             event.id,
             principal().api,
-            event.kind === ARTIFACT_KIND ? "artifact" : "foreground",
+            event.kind === ARTIFACT_KIND ? "artifact" : "request",
             false,
             refusalText,
             (event.kind === 9000 || event.kind === 9007) &&
@@ -1889,7 +1873,7 @@ export async function connectSignedTransport(
           profiling,
           "profile-search",
           principal().api,
-          priority,
+          "read",
         );
         if (!result.ok) throw await readResponseError(result);
         return parseEvents(
@@ -1908,7 +1892,7 @@ export async function connectSignedTransport(
           profiling,
           requestId,
           principal().api,
-          priority,
+          "read",
         );
         if (!result.ok) throw await relayReadError(result);
         recordServerTiming(result, profiling, requestId);
@@ -1931,7 +1915,7 @@ async function signedPost(
   profiling: RelayProfiler,
   id: string,
   admission: Parameters<typeof admittedApiRequest>[0],
-  priority: Parameters<typeof admittedApiRequest>[3] = "foreground",
+  kind: ApiWork = "request",
   optionalPresence = false,
   reason?: (body: unknown, status: number) => string | undefined,
   migrationWrite = false,
@@ -1939,14 +1923,7 @@ async function signedPost(
   const dispatch = (request: () => Promise<Response>) =>
     optionalPresence
       ? admission.prepare(request)
-      : admittedApiRequest(
-          admission,
-          request,
-          signal,
-          priority,
-          reason,
-          migrationWrite,
-        );
+      : admittedApiRequest(admission, request, signal, reason, migrationWrite);
   signal?.throwIfAborted();
   return admission.prepare(async () => {
     const body = JSON.stringify(value);
@@ -1956,7 +1933,7 @@ async function signedPost(
         signer.request(url, body, signal),
       );
     });
-  }, priority);
+  }, kind);
 }
 export async function acceptReadStatePublish(response: Response, id: string) {
   if (!response.ok) {

@@ -16,7 +16,7 @@ import type {
   ChannelWindow,
 } from "../../src/features/relay/contracts";
 import type { ConversationExtensions } from "../../src/features/conversation/contracts";
-import { SubtaskIcon } from "../../src/shared/design-system/icons";
+import { FlagIcon } from "../../src/shared/design-system/icons";
 import { Button } from "../../src/shared/design-system/ui/Button";
 import { useKeyboardFocusVisibility } from "../../src/shared/design-system/useKeyboardFocusVisibility";
 import styles from "../../src/features/messages/Messages.module.css";
@@ -35,11 +35,13 @@ const relayedNeighbor = new URLSearchParams(location.search).has(
   "relayed-neighbor",
 );
 // A plugin gutter mark with a destination claims the third title.
-const taskMark = new URLSearchParams(location.search).has("task-mark");
+const reviewMark = new URLSearchParams(location.search).has("review-mark");
 // Earlier history above a gutter mark on the newest message.
 const endMark = new URLSearchParams(location.search).has("end-mark");
 // Live arrival controls & sample peer profiles for arrival preview journeys.
 const liveArrivals = new URLSearchParams(location.search).has("live-arrivals");
+// Left-side gutter mark below a reply summary and directly above a divider.
+const dividerMarks = new URLSearchParams(location.search).get("divider-marks");
 // Follows the system scheme, so its screenshots can show both themes.
 const appearance = titles ? createAppearance() : undefined;
 const viewer = keypair();
@@ -82,7 +84,9 @@ if (liveArrivals) {
 }
 if (relayed !== null || relayedNeighbor) owner.session.channels.ensureList();
 const unreadFrom = (rows: readonly ChannelMessage[]) => {
-  const first = rows.findIndex((row) => row.id === newMessages);
+  const target =
+    newMessages ?? (dividerMarks === "unread" ? "2".repeat(64) : null);
+  const first = rows.findIndex((row) => row.id === target);
   return new Set(first < 0 ? [] : rows.slice(first).map((row) => row.id));
 };
 let unreadIds = new Set<string>();
@@ -112,29 +116,29 @@ const unreadSync = {
   ...owner.session.unread.sync(),
   completeness: "snapshot" as const,
 };
-const session =
-  newMessages === null
-    ? owner.session
-    : {
-        ...owner.session,
-        channels: {
-          ...owner.session.channels,
-          window: () => currentWindow,
-          list: () => channelList,
-          subscribeList: () => () => {},
-        },
-        unread: {
-          ...owner.session.unread,
-          enterChannel: async () => {},
-          snapshot: () => unreadSnapshot,
-          sync: () => unreadSync,
-          attention: (_channel: string, id: string) => ({
-            status: "eligible" as const,
-            unread: unreadIds.has(id),
-            viewing: false,
-          }),
-        },
-      };
+const hasUnreadBoundary = newMessages !== null || dividerMarks === "unread";
+const session = !hasUnreadBoundary
+  ? owner.session
+  : {
+      ...owner.session,
+      channels: {
+        ...owner.session.channels,
+        window: () => currentWindow,
+        list: () => channelList,
+        subscribeList: () => () => {},
+      },
+      unread: {
+        ...owner.session.unread,
+        enterChannel: async () => {},
+        snapshot: () => unreadSnapshot,
+        sync: () => unreadSync,
+        attention: (_channel: string, id: string) => ({
+          status: "eligible" as const,
+          unread: unreadIds.has(id),
+          viewing: false,
+        }),
+      },
+    };
 const agent = agentKey.pubkey;
 const peerTwo = peerTwoKey.pubkey;
 const update = (index: number, activity = true): ChannelMessage => ({
@@ -156,20 +160,20 @@ function Fixture() {
   const menuTrigger = useRef<HTMLButtonElement>(null);
   const [opened, setOpened] = useState<string>();
   const extensions = useMemo<ConversationExtensions | undefined>(() => {
-    if (!taskMark) return undefined;
+    if (!reviewMark) return undefined;
     const entries = [
       {
-        id: "task",
-        key: "fixture/task",
+        id: "review",
+        key: "fixture/review",
         pluginId: "fixture",
         revision: "one",
-        title: "Task",
+        title: "Review",
         matches: (message: ChannelMessage) =>
           message.content === "Third title" ||
-          message.content.startsWith("Task:"),
-        badge: SubtaskIcon,
+          message.content.startsWith("Review:"),
+        badge: FlagIcon,
         open: (message: ChannelMessage) => {
-          setOpened(`task ${message.id}`);
+          setOpened(`review ${message.id}`);
           return true;
         },
       },
@@ -183,110 +187,141 @@ function Fixture() {
     };
   }, []);
   const [rows, setRows] = useState<ChannelMessage[]>(
-    titles
+    dividerMarks
       ? [
-          ...(tailHistory || endMark
-            ? Array.from({ length: 80 }, (_, i) => ({
-                ...update(i - 80, false),
-                content: `Earlier message ${i}`,
-              }))
-            : []),
           {
             ...update(0, false),
-            content: "Ordinary chat message",
-            ...(relayedNeighbor
-              ? {
-                  id: "5".repeat(64),
-                  replyCount: 11,
-                  participants: [agent, owner.session.viewer],
-                }
-              : {}),
+            id: "5".repeat(64),
+            content: "Peer message with an active thread",
+            replyCount: 42,
+            participants: [agent, owner.session.viewer],
           },
           {
             ...update(1, false),
-            // Thread read state is keyed by event ID.
             id: "1".repeat(64),
-            authorId: owner.session.viewer,
-            content: `Thread title fixture. ${"A long title needs to fit the line. ".repeat(6)}`,
+            authorId: agent,
+            content: "Upper left-side title above divider",
             threadTitle: true,
-            replyCount: 4,
-            participants: [agent, owner.session.viewer],
           },
           {
             ...update(2, false),
             id: "2".repeat(64),
-            authorId: owner.session.viewer,
-            content: "Second thread title",
+            authorId: agent,
+            createdAt: 1792152000 + 2 + (dividerMarks === "day" ? 86400 : 0),
+            content: "Lower left-side title below divider",
             threadTitle: true,
-            reactions: [
-              {
-                content: "🎉",
-                events: [{ id: "3".repeat(64), authorId: agent }],
-              },
-            ],
           },
-          ...(gutter
-            ? [
-                {
-                  ...update(3, false),
-                  ...(relayedNeighbor
-                    ? { authorId: owner.session.viewer }
-                    : {}),
-                  threadTitle: true,
-                  content: "Third title",
-                },
-                ...(endMark
-                  ? []
-                  : [
-                      relayedNeighbor
-                        ? {
-                            ...update(4, false),
-                            id: "4".repeat(64),
-                            authorId: owner.session.viewer,
-                            content:
-                              "WORKER REPORT: candidate ready for review. The checks passed and the branch is up to date.",
-                            relayedFrom: {
-                              agent,
-                              channelId: source,
-                              verified: true,
-                            },
-                            replyCount: 2,
-                            participants: [agent],
-                          }
-                        : {
-                            ...update(4, false),
-                            id: "4".repeat(64),
-                            content:
-                              "The surrounding conversation continues here.",
-                          },
-                    ]),
-              ]
-            : []),
+          {
+            ...update(4, false),
+            id: "4".repeat(64),
+            createdAt: 1792152000 + 4 + (dividerMarks === "day" ? 86400 : 0),
+            content: "The surrounding conversation continues here.",
+          },
         ]
-      : relayed !== null
+      : titles
         ? [
+            ...(tailHistory || endMark
+              ? Array.from({ length: 80 }, (_, i) => ({
+                  ...update(i - 80, false),
+                  content: `Earlier message ${i}`,
+                }))
+              : []),
             {
               ...update(0, false),
               content: "Ordinary chat message",
+              ...(relayedNeighbor
+                ? {
+                    id: "5".repeat(64),
+                    replyCount: 11,
+                    participants: [agent, owner.session.viewer],
+                  }
+                : {}),
             },
             {
               ...update(1, false),
+              // Thread read state is keyed by event ID.
+              id: "1".repeat(64),
               authorId: owner.session.viewer,
-              content: `Relayed fixture update. ${"A long preview needs to fit the chat. ".repeat(9)}\n\n${note}`,
-              relayedFrom: { agent, channelId: source, verified: true },
+              content: `Thread title fixture. ${"A long title needs to fit the line. ".repeat(6)}`,
+              threadTitle: true,
+              replyCount: 4,
+              participants: [agent, owner.session.viewer],
             },
-            ...(relayed === "group"
+            {
+              ...update(2, false),
+              id: "2".repeat(64),
+              authorId: owner.session.viewer,
+              content: "Second thread title",
+              threadTitle: true,
+              reactions: [
+                {
+                  content: "🎉",
+                  events: [{ id: "3".repeat(64), authorId: agent }],
+                },
+              ],
+            },
+            ...(gutter
               ? [
                   {
-                    ...update(2, false),
-                    authorId: owner.session.viewer,
-                    content: "Second relayed fixture update.",
-                    relayedFrom: { agent, channelId: source, verified: true },
+                    ...update(3, false),
+                    ...(relayedNeighbor
+                      ? { authorId: owner.session.viewer }
+                      : {}),
+                    threadTitle: true,
+                    content: "Third title",
                   },
+                  ...(endMark
+                    ? []
+                    : [
+                        relayedNeighbor
+                          ? {
+                              ...update(4, false),
+                              id: "4".repeat(64),
+                              authorId: owner.session.viewer,
+                              content:
+                                "WORKER REPORT: candidate ready for review. The checks passed and the branch is up to date.",
+                              relayedFrom: {
+                                agent,
+                                channelId: source,
+                                verified: true,
+                              },
+                              replyCount: 2,
+                              participants: [agent],
+                            }
+                          : {
+                              ...update(4, false),
+                              id: "4".repeat(64),
+                              content:
+                                "The surrounding conversation continues here.",
+                            },
+                      ]),
                 ]
               : []),
           ]
-        : Array.from({ length: 16 }, (_, index) => update(index)),
+        : relayed !== null
+          ? [
+              {
+                ...update(0, false),
+                content: "Ordinary chat message",
+              },
+              {
+                ...update(1, false),
+                authorId: owner.session.viewer,
+                content: `Relayed fixture update. ${"A long preview needs to fit the chat. ".repeat(9)}\n\n${note}`,
+                relayedFrom: { agent, channelId: source, verified: true },
+              },
+              ...(relayed === "group"
+                ? [
+                    {
+                      ...update(2, false),
+                      authorId: owner.session.viewer,
+                      content: "Second relayed fixture update.",
+                      relayedFrom: { agent, channelId: source, verified: true },
+                    },
+                  ]
+                : []),
+            ]
+          : Array.from({ length: 16 }, (_, index) => update(index)),
   );
   const channelWindow = useMemo(
     () => ({
@@ -305,7 +340,7 @@ function Fixture() {
   unreadIds = unreadFrom(rows);
   // Only the New messages case owns a visit; other cases keep a bare timeline.
   const wrap = (timeline: ReactNode) =>
-    newMessages === null ? (
+    !hasUnreadBoundary ? (
       timeline
     ) : (
       <MessageManagement session={session} channelId="solo">
@@ -355,7 +390,7 @@ function Fixture() {
                     appendLiveRow({
                       authorId: agent,
                       threadTitle: true,
-                      content: "Task: Review arrival preview motion polish",
+                      content: "Review: Verify arrival preview motion polish",
                     })
                   }
                 >
@@ -386,7 +421,7 @@ function Fixture() {
                     appendLiveRow({
                       authorId: agent,
                       threadTitle: true,
-                      content: "Task: First burst update in the seam",
+                      content: "Review: First burst update in the seam",
                     });
                     setTimeout(
                       () =>
@@ -404,7 +439,7 @@ function Fixture() {
                           threadTitle: true,
                           threadTitleFromEdit: true,
                           content:
-                            "Task: Third burst update with attachment\nIncludes the verification capture for review.",
+                            "Review: Third burst update with attachment\nIncludes the verification capture for review.",
                           attachments: [
                             {
                               url: sampleThumb,
@@ -530,7 +565,7 @@ function Fixture() {
             channelId="solo"
             scope={gutter ? owner.session.scope : "activity-groups-fixture"}
             queries={session}
-            marksRead={newMessages === null}
+            marksRead={!hasUnreadBoundary}
             chatPresentation={!gutter}
             extensions={extensions}
             inlineTarget={inlineTarget}
