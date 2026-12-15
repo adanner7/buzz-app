@@ -1,9 +1,13 @@
 import type { ComponentProps } from "react";
 import type { ChannelSummary } from "../../features/relay/contracts";
 import type { RelaySession } from "../../features/relay/session";
+import { useHeaderChannel } from "../../features/relay/listed-channel";
+import { ClockIcon } from "../../shared/design-system/icons/index";
 import { SurfaceButton } from "../../shared/design-system/ui/SurfaceButton";
 import { SoloChatTitle } from "../../features/solo/SoloChatTitle";
 import { ChannelMemberAvatars } from "./ChannelMemberAvatars";
+import { archiveDeadline } from "./archive-countdown";
+import { useArchiveCountdown } from "./useArchiveCountdown";
 import styles from "./ChannelHeaderIdentity.module.css";
 
 type AccessChannel = Pick<
@@ -62,10 +66,17 @@ export function ChannelHeaderIdentity({
   /** From `memberAccess`, so the name matches the dialog it opens. */
   access: ReturnType<typeof memberAccess>;
 }) {
+  // A temporary conversation always shows the time left after its name.
+  const archives = useArchiveCountdown(
+    useHeaderChannel(session.channels, channelId, (channel) =>
+      channel ? archiveDeadline(channel) : undefined,
+    ),
+    Number.POSITIVE_INFINITY,
+  );
   return (
     <SurfaceButton
       {...props}
-      aria-label={`${access.label(name)}${detail ? `, ${detail}` : ""}`}
+      aria-label={`${access.label(name)}${detail ? `, ${detail}` : ""}${archives ? `. ${archives}` : ""}`}
       title={detail ?? access.title}
       aria-haspopup="dialog"
       className={styles.identity}
@@ -90,6 +101,15 @@ export function ChannelHeaderIdentity({
             name
           )}
         </span>
+        {archives && (
+          <span
+            className={`${styles.archives} text-body-sm`}
+            data-channel-temporary=""
+          >
+            <ClockIcon size={16} />
+            {archives}
+          </span>
+        )}
       </span>
     </SurfaceButton>
   );

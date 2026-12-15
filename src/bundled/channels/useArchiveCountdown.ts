@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import {
+  ARCHIVE_WARNING_MS,
   archiveCountdownChangesAt,
   archiveCountdownLabel,
 } from "./archive-countdown";
@@ -41,11 +42,11 @@ function wake() {
   arm();
 }
 
-function watch(deadline: number, listener: () => void) {
+function watch(deadline: number, warning: number, listener: () => void) {
   const countdown: Countdown = {
-    at: archiveCountdownChangesAt(deadline, Date.now()),
+    at: archiveCountdownChangesAt(deadline, Date.now(), warning),
     changed() {
-      countdown.at = archiveCountdownChangesAt(deadline, Date.now());
+      countdown.at = archiveCountdownChangesAt(deadline, Date.now(), warning);
       listener();
     },
   };
@@ -65,19 +66,23 @@ function watch(deadline: number, listener: () => void) {
   };
 }
 
-/** The clock's current label for `deadline` (ms), or undefined while hidden. */
-export function useArchiveCountdown(deadline: number | undefined) {
+/** The clock's current label for `deadline` (ms), or undefined while hidden:
+ * until `warning` (ms) remains, or always when it is Infinity. */
+export function useArchiveCountdown(
+  deadline: number | undefined,
+  warning = ARCHIVE_WARNING_MS,
+) {
   const subscribe = useCallback(
     (listener: () => void) =>
-      deadline === undefined ? () => {} : watch(deadline, listener),
-    [deadline],
+      deadline === undefined ? () => {} : watch(deadline, warning, listener),
+    [deadline, warning],
   );
   const snapshot = useCallback(
     () =>
       deadline === undefined
         ? undefined
-        : archiveCountdownLabel(deadline, Date.now()),
-    [deadline],
+        : archiveCountdownLabel(deadline, Date.now(), warning),
+    [deadline, warning],
   );
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }

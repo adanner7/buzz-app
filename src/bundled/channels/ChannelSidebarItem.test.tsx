@@ -18,6 +18,7 @@ import type { UnreadSnapshot } from "../../features/relay/unread";
 import type { InboxItem, InboxSnapshot } from "../../features/relay/inbox";
 import type { PresenceStatus } from "../../features/presence/presence";
 import { ChannelSidebarItem } from "./ChannelSidebarItem";
+import { ChannelHeaderIdentity, memberAccess } from "./ChannelHeaderIdentity";
 import { UnreadBadge } from "./UnreadBadge";
 import { createSidebarPreferencesStore } from "../../features/relay/sidebar-preferences-store";
 import type { SidebarPreferences } from "../../features/relay/sidebar-preferences";
@@ -627,6 +628,29 @@ it("shows a temporary channel's clock once cleanup is three days away and yields
       <ChannelSidebarItem {...itemProps(state.session, false, temporary)} />,
     );
     expect(document.querySelector("[data-channel-temporary]")).toBeNull();
+    // The conversation header always says how long is left.
+    state.channels([temporary]);
+    const noAgents = { identities: [] };
+    const header = render(
+      <ChannelHeaderIdentity
+        session={
+          {
+            ...state.session,
+            agentChoices: {
+              snapshot: () => noAgents,
+              subscribe: () => () => {},
+            },
+          } as unknown as RelaySession
+        }
+        channelId="alpha"
+        name="Alpha"
+        access={memberAccess(temporary)}
+      />,
+    );
+    expect(
+      header.getByRole("button", { name: /Archives in 30 days$/ }),
+    ).toBeVisible();
+    header.unmount();
     // The window opens without a reload or new activity.
     act(() => vi.advanceTimersByTime(27 * 86_400_000));
     const marker = screen.getByRole("img", { name: "Archives in 3 days" });

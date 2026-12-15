@@ -28,21 +28,27 @@ export function archiveDeadline(channel: ChannelSummary): number | undefined {
   return signed === undefined ? fromActivity : Math.max(fromActivity, signed);
 }
 
-/** The clock's hint and accessible name, or undefined while it stays hidden. */
+/** The clock's hint and accessible name, or undefined while it stays hidden.
+ * The sidebar hides it until `warning` remains; the header always shows it. */
 export function archiveCountdownLabel(
   deadline: number,
   now: number,
+  warning = ARCHIVE_WARNING_MS,
 ): string | undefined {
   const remaining = deadline - now;
-  if (remaining > ARCHIVE_WARNING_MS) return undefined;
+  if (remaining > warning) return undefined;
   if (remaining <= 0) return "Archives soon";
   return `Archives in ${remainingLabel(remaining)}`;
 }
 
 /** When `archiveCountdownLabel` next changes, in ms; Infinity when it won't. */
-export function archiveCountdownChangesAt(deadline: number, now: number) {
+export function archiveCountdownChangesAt(
+  deadline: number,
+  now: number,
+  warning = ARCHIVE_WARNING_MS,
+) {
   const remaining = deadline - now;
-  if (remaining > ARCHIVE_WARNING_MS) return deadline - ARCHIVE_WARNING_MS;
+  if (remaining > warning) return deadline - warning;
   if (remaining <= 0) return Number.POSITIVE_INFINITY;
   // The label rounds down by hours while a day or more remains, by minutes
   // below that; it changes once remaining drops below the current multiple.
