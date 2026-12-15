@@ -3576,12 +3576,12 @@ describe("guarded plugin wakes", () => {
     f.native.claim.mockResolvedValue(false);
     f.emit({ events: [event("1", { pubkey: viewer, tags: [["p", bot]] })] });
     await vi.waitFor(() =>
-      expect(f.plugin.agents.canDeliverMention(bot)).toBe(false),
+      expect(f.plugin.agents.canDeliverMention?.(bot)).toBe(false),
     );
     f.native.claim.mockResolvedValue(true);
     f.emit({ events: [event("2", { pubkey: viewer, tags: [["p", bot]] })] });
     await vi.waitFor(() =>
-      expect(f.plugin.agents.canDeliverMention(bot)).toBe(true),
+      expect(f.plugin.agents.canDeliverMention?.(bot)).toBe(true),
     );
     f.recover();
     release.resolve();
