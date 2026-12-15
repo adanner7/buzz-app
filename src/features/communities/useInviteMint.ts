@@ -80,7 +80,8 @@ export function useInviteMint(community: string) {
   const minting = useRef(0);
   // The settings last asked for, so a replayed effect never mints them twice.
   const requested = useRef("");
-  const settings = `${ttl}:${uses}`;
+  // Keyed by community too, so a link never outlives a change of community.
+  const settings = `${community}\0${ttl}:${uses}`;
   const never = ttl === INVITE_NEVER;
   const current = link?.settings === settings ? link : null;
   const pending =

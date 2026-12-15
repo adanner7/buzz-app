@@ -31,6 +31,7 @@ import type { Agents, Team } from "../../features/agents/service";
 import { useAgentChoices } from "../../features/agents/use-choices";
 import { AgentCommunityScope } from "../../features/agents/AgentCommunityScope";
 import type { CommunityReader } from "../../features/communities/service";
+import { MEMBERSHIP_SECTION } from "../../features/communities/CommunityPickerItem";
 import { communityFromScope } from "../../features/relay/gifs";
 import type { CommunityMembership } from "../moderation/membership";
 import { ChannelInviteSection } from "./ChannelInviteSection";
@@ -925,6 +926,18 @@ export function ChannelMembersDialog({
   const solo = channel?.channelType === "solo";
   const dm = channel?.channelType === "dm";
   const place = solo ? "chat" : dm ? "DM" : "channel";
+  const inviteScope = splitPartition(session.scope);
+  const manageInviteLinks =
+    navigator && inviteScope
+      ? () =>
+          void navigator.open({
+            version: 1,
+            kind: "settings",
+            section: MEMBERSHIP_SECTION,
+            route: { version: 1, params: "links" },
+            scope: inviteScope,
+          })
+      : undefined;
   // Only the host's own channel picker offers community invites.
   const inviteCommunity =
     channel && !solo && !dm && !memberActions
@@ -3006,6 +3019,7 @@ export function ChannelMembersDialog({
                 membership={membership}
                 community={inviteCommunity}
                 communityName={community.name}
+                onManageLinks={manageInviteLinks}
               />
             )}
             {nameError && (

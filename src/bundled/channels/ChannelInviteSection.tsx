@@ -37,13 +37,18 @@ type InviteProps = {
   /** The community origin the link admits people to. */
   community: string;
   communityName: string;
+  /** Opens the community's invite links, where a link can be revoked. */
+  onManageLinks?: (() => void) | undefined;
 };
 
-function InviteSomeoneNew({ community, communityName }: InviteProps) {
+function InviteSomeoneNew({
+  community,
+  communityName,
+  onManageLinks,
+}: InviteProps) {
   const heading = useId();
   const invite = useInviteMint(community);
   const { current, url, pending } = invite;
-  const copy = useCopyFeedback({ reportsRefusal: true });
   const create = (confirm = false) => void invite.mint(confirm);
   return (
     <section className={styles.memberGroup} aria-labelledby={heading}>
@@ -60,7 +65,7 @@ function InviteSomeoneNew({ community, communityName }: InviteProps) {
         <div className={styles.inviteSettings}>
           <Select
             size="sm"
-            label="Expires"
+            label="Expires after"
             value={invite.ttl}
             groups={[{ label: "", options: INVITE_EXPIRY }]}
             onValueChange={invite.setTtl}
@@ -74,37 +79,21 @@ function InviteSomeoneNew({ community, communityName }: InviteProps) {
           />
         </div>
         {url ? (
-          <InputGroup
-            trailing={
-              <>
-                <Button
-                  size="sm"
-                  aria-label="Copy invite link"
-                  onClick={() => void copy.copy(() => writeClipboardText(url))}
-                >
-                  <CopyLabel
-                    label="Copy"
-                    copied={copy.copied}
-                    failed={copy.failed}
-                  />
-                </Button>
-                {copy.status}
-              </>
-            }
-          >
-            <Input aria-label="Community invite link" readOnly value={url} />
-          </InputGroup>
+          // Keyed by the link, so a new link never shows an older copy's result.
+          <CopyInviteLink key={url} url={url} />
         ) : (
-          <div>
-            <Button
-              variant="subtle"
-              size="sm"
-              loading={pending}
-              onClick={() => create()}
-            >
-              Create link
-            </Button>
-          </div>
+          !current?.unsupported && (
+            <div>
+              <Button
+                variant="subtle"
+                size="sm"
+                loading={pending}
+                onClick={() => create()}
+              >
+                Create link
+              </Button>
+            </div>
+          )
         )}
         {current?.failed && (
           <p role="alert" className="text-body-sm text-danger">
@@ -115,6 +104,13 @@ function InviteSomeoneNew({ community, communityName }: InviteProps) {
           <p role="status" className="text-body-sm">
             This relay can’t make permanent links yet. Choose an expiry instead.
           </p>
+        )}
+        {url && onManageLinks && (
+          <div>
+            <Button variant="ghost" size="sm" onClick={onManageLinks}>
+              Manage invite links
+            </Button>
+          </div>
         )}
       </div>
       {current?.confirm && (
@@ -133,5 +129,31 @@ function InviteSomeoneNew({ community, communityName }: InviteProps) {
         />
       )}
     </section>
+  );
+}
+
+function CopyInviteLink({ url }: { url: string }) {
+  const copy = useCopyFeedback({ reportsRefusal: true });
+  return (
+    <InputGroup
+      trailing={
+        <>
+          <Button
+            size="sm"
+            aria-label="Copy invite link"
+            onClick={() => void copy.copy(() => writeClipboardText(url))}
+          >
+            <CopyLabel
+              label="Copy link"
+              copied={copy.copied}
+              failed={copy.failed}
+            />
+          </Button>
+          {copy.status}
+        </>
+      }
+    >
+      <Input aria-label="Community invite link" readOnly value={url} />
+    </InputGroup>
   );
 }
