@@ -3381,7 +3381,9 @@ describe("guarded plugin wakes", () => {
         name: "release_post",
         description: "Post an update.",
         inputSchema: { type: "object" },
-        async call() {},
+        async call() {
+          return "ok";
+        },
       });
       const delivery = f.plugin.agents.messageDelivery;
       if (!delivery?.supportsPendingGuard)
