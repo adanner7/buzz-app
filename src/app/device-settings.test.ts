@@ -60,6 +60,7 @@ it("offers appearance, clock, names and the message and agent preferences, and n
     { key: "agents.remember_mentioned", value: true, saved: true },
     { key: "search.unread_first", value: true, saved: true },
     { key: "search.message_sort", value: "relevance", saved: true },
+    { key: "channels.new_private", value: false, saved: true },
   ] as const;
   type ExpectedKey = (typeof expected)[number]["key"];
   // Keep DeviceSettingKey narrowed to the exact literal union, never `string`.

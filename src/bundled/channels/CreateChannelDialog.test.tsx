@@ -23,6 +23,7 @@ import {
   workspaceCanvas,
 } from "../../features/solo/workspace";
 import type { KitEntry } from "../../features/channel-templates/model";
+import { setNewChannelsPrivatePreference } from "../../features/channels/new-channel-privacy-preference";
 import { CreateChannelDialog } from "./CreateChannelDialog";
 
 let store = createRelaySession(null);
@@ -194,6 +195,33 @@ it("creates a private temporary channel and reports a rejected request", async (
   expect(onOpenChange).not.toHaveBeenCalled();
   expect(screen.getByRole("radio", { name: /Temporary/ })).toBeChecked();
   expect(screen.getByRole("switch", { name: "Private" })).toBeChecked();
+});
+
+it("starts private when new channels default to private", async () => {
+  setNewChannelsPrivatePreference(true);
+  const user = userEvent.setup();
+  const onCreate = vi.fn(async () => {});
+  const onOpenChange = vi.fn();
+  render(
+    <CreateChannelDialog
+      {...setupProps()}
+      open
+      onOpenChange={onOpenChange}
+      onCreate={onCreate}
+    />,
+  );
+  expect(screen.getByRole("switch", { name: "Private" })).toBeChecked();
+  // An untouched private default is not a draft to discard.
+  await user.keyboard("{Escape}");
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  await user.type(screen.getByRole("textbox", { name: "Name" }), "legal");
+  await user.click(screen.getByRole("button", { name: "Create channel" }));
+  await waitFor(() =>
+    expect(onCreate).toHaveBeenCalledWith({
+      name: "legal",
+      visibility: "private",
+    }),
+  );
 });
 
 it("keeps an editable draft after a failed creation, retries it, and forgets it on close", async () => {

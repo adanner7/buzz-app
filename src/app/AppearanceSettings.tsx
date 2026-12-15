@@ -56,6 +56,10 @@ import {
   useUnreadFirstPreference,
 } from "../features/search/unread-first-preference";
 import {
+  setNewChannelsPrivatePreference,
+  useNewChannelsPrivatePreference,
+} from "../features/channels/new-channel-privacy-preference";
+import {
   setMessageSortPreference,
   useMessageSortPreference,
 } from "../features/search/message-sort-preference";
@@ -134,6 +138,7 @@ export function AppearanceSettings({
   const emoticons = useEmoticonPreference();
   const unreadFirst = useUnreadFirstPreference();
   const linksInBrowser = useOpenLinksInBrowser();
+  const newChannelsPrivate = useNewChannelsPrivatePreference();
   const messageSort = useMessageSortPreference();
   const clock = useClockPreference();
   const names = useNamePreference();
@@ -624,6 +629,12 @@ export function AppearanceSettings({
               onCheckedChange={setEmoticonPreference}
             />
             <SwitchPreferenceRow
+              label="Start new channels as private"
+              description="New channel opens with Private turned on, so only members you add have access. You can still turn it off before creating a channel."
+              checked={newChannelsPrivate.enabled}
+              onCheckedChange={setNewChannelsPrivatePreference}
+            />
+            <SwitchPreferenceRow
               label="Show unread first in search"
               description="With nothing typed, search leads with unread channels and DMs and selects the newest."
               checked={unreadFirst.enabled}
@@ -779,6 +790,22 @@ export function AppearanceSettings({
               onClick={() => setOpenLinksInBrowser(linksInBrowser.enabled)}
             >
               Retry saving link preference
+            </Button>
+          </ToastNotice>
+        )}
+        {active && newChannelsPrivate.unsaved && (
+          <ToastNotice
+            title="Channel privacy preference wasn’t saved"
+            description="This choice is active, but could not be saved on this device. Try again."
+          >
+            <Button
+              type="button"
+              size="sm"
+              onClick={() =>
+                setNewChannelsPrivatePreference(newChannelsPrivate.enabled)
+              }
+            >
+              Retry saving channel privacy preference
             </Button>
           </ToastNotice>
         )}
