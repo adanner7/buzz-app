@@ -97,7 +97,7 @@ function shortAddress(address: string) {
 
 /**
  * Switcher labels, one per membership id. A real name wins: this device's
- * name, the published one, or a joined name that isn't just the host.
+ * name, then a published or joined name that isn't just the host.
  * Otherwise the row shows the address's first label, lowercase. Rows whose
  * label would match another row's label show their full address instead.
  */
@@ -110,22 +110,29 @@ export function communitySwitcherLabels(
   const rows = memberships.map((membership) => {
     const address = communityAddress(membership.id);
     const short = shortAddress(address).toLowerCase();
-    const joined = membership.name.trim();
+    const hosts = [address, address.replace(/:\d+$/, "")];
+    // A name that only repeats the host is no name.
+    const real = (name: string | undefined) => {
+      const trimmed = name?.trim();
+      return trimmed && !hosts.includes(trimmed.toLowerCase())
+        ? trimmed
+        : undefined;
+    };
     const named =
       membership.localName ||
-      membership.publishedName ||
-      (joined &&
-      ![address, address.replace(/:\d+$/, "")].includes(joined.toLowerCase())
-        ? joined
-        : undefined);
+      real(membership.publishedName) ||
+      real(membership.name);
     return { id: membership.id, address, label: named ?? short };
   });
+  // Labels that differ only in case read as the same name.
+  const key = (label: string) => label.toLowerCase();
   const counts = new Map<string, number>();
-  for (const { label } of rows) counts.set(label, (counts.get(label) ?? 0) + 1);
+  for (const { label } of rows)
+    counts.set(key(label), (counts.get(key(label)) ?? 0) + 1);
   return new Map(
     rows.map(({ id, address, label }) => [
       id,
-      (counts.get(label) ?? 0) > 1 ? address : label,
+      (counts.get(key(label)) ?? 0) > 1 ? address : label,
     ]),
   );
 }

@@ -257,6 +257,12 @@ it("labels switcher rows by name, else the address's first part, and spells out 
       name: "west.example",
       publishedName: "Studio",
     },
+    { id: "https://studio.example", name: "studio.example" },
+    {
+      id: "https://tea.example",
+      name: "tea.example",
+      publishedName: "TEA.example",
+    },
   ]);
   expect([...labels.values()]).toEqual([
     "honeycomb",
@@ -266,5 +272,7 @@ it("labels switcher rows by name, else the address's first part, and spells out 
     "mobile.public.example",
     "east.example",
     "west.example",
+    "studio.example",
+    "tea",
   ]);
 });
