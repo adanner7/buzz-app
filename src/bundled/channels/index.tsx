@@ -254,8 +254,11 @@ function ChannelsRoute({
 }: ComponentProps<typeof ChannelsPage> & {
   settingsCards: Pick<SettingsCards, "subscribe" | "has">;
 }) {
-  const communityInvites = useSyncExternalStore(settingsCards.subscribe, () =>
-    settingsCards.has(MEMBERSHIP_SECTION),
+  const available = () => settingsCards.has(MEMBERSHIP_SECTION);
+  const communityInvites = useSyncExternalStore(
+    settingsCards.subscribe,
+    available,
+    available,
   );
   return <ChannelsPage {...props} communityInvites={communityInvites} />;
 }

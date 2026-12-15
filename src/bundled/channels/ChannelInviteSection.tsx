@@ -19,9 +19,11 @@ export function ChannelInviteSection({
   /** Opens the community's Invite tab in Settings. */
   onInvite(): void;
 }) {
+  const currentRole = () => membership.snapshot().role;
   const role = useSyncExternalStore(
     membership.subscribe,
-    () => membership.snapshot().role,
+    currentRole,
+    currentRole,
   );
   useEffect(() => membership.ensure(), [membership]);
   if (!managesCommunity(role)) return null;

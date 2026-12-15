@@ -930,12 +930,14 @@ function ChannelWorkspace({
   // dialog steps aside while a covering visit is on screen, and returns with
   // its own.
   const visitEntryId = navigation?.entryId;
+  const visitCovered = () => {
+    const entry = navigator?.snapshot().entry;
+    return !!entry && (entry.id !== visitEntryId || !!entry.target.join);
+  };
   const membersCovered = useSyncExternalStore(
     navigator?.subscribe ?? subscribeNever,
-    () => {
-      const entry = navigator?.snapshot().entry;
-      return !!entry && (entry.id !== visitEntryId || !!entry.target.join);
-    },
+    visitCovered,
+    visitCovered,
   );
   const membersOpen =
     (navigator ? membersRequested : membersChannel === current?.id) &&
