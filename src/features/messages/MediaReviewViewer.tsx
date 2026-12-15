@@ -1047,8 +1047,9 @@ function ReviewComments({
       return (
         <li key={row.id} className={styles.replyItem}>
           <ReplyBranch
-            message={
+            message={(summary) => (
               <MessageRow
+                branchSummary={summary}
                 row={row}
                 recordedActivity={stableActivity.activity(
                   row.id,
@@ -1077,7 +1078,7 @@ function ReviewComments({
                 }
                 {...(seek && canSeekTimecode(row) ? { onMediaTime: seek } : {})}
               />
-            }
+            )}
             messageProps={{
               className: styles.mediaReviewComment,
               "data-review-comment": row.id,

@@ -2548,11 +2548,16 @@ function ThreadMessages({
       const unreadLabel = unreadCount
         ? `${unreadCount} new in available replies`
         : undefined;
-      const renderMessage = (row: ChannelMessage, inside = false) => {
+      const renderMessage = (
+        row: ChannelMessage,
+        inside = false,
+        branchSummary?: ReactNode,
+      ) => {
         const recordedActivity = presentation.byRow.get(row.id);
         const requestId = presentation.replyRequests.get(row.id);
         return (
           <MessageRow
+            branchSummary={branchSummary}
             representedAgents={stableActivity.agents(
               row.id,
               presentation.representedAgents.get(row.id),
@@ -2632,12 +2637,13 @@ function ThreadMessages({
           return next;
         });
       };
-      const message = (
+      // The row places its branch's summary above the work it started.
+      const message = (summary: ReactNode) => (
         <ActivityExpansion
           open={!hidden.has(row.id) && !groupedIds.has(row.id)}
           enabled={row.audience === "agents" || !!row.relayedFrom?.verified}
         >
-          {renderMessage(row)}
+          {renderMessage(row, false, summary)}
         </ActivityExpansion>
       );
       return (

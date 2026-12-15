@@ -5426,6 +5426,25 @@ it("identifies the author on each activity summary in a message group", () => {
   }
 });
 
+it("shows a branch summary under a quiet line, which stays closed", () => {
+  try {
+    renderDom(
+      <MessageRow
+        row={{ ...row, audience: "agents" }}
+        profile={{ name: "Activity author" }}
+        media={() => undefined}
+        onOpenLink={() => false}
+        day={false}
+        retry={undefined}
+        branchSummary={<button type="button">View 1 reply</button>}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "View 1 reply" })).toBeVisible();
+  } finally {
+    cleanup();
+  }
+});
+
 it.each([280, 281])(
   "caps activity previews at 280 characters (%s input)",
   (length) => {

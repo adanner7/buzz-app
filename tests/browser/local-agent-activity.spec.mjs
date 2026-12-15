@@ -1586,6 +1586,17 @@ for (const requestIs of [
     if (nested) {
       await expect(branch(request)).toBeVisible();
       await under(request.content, "Any update?");
+      // The closed branch's summary belongs to the request, so the work
+      // goes below it.
+      await expect
+        .poll(async () => {
+          const [summary, cue] = await Promise.all([
+            branch(request).boundingBox(),
+            cues.boundingBox(),
+          ]);
+          return !!summary && !!cue && summary.y + summary.height <= cue.y;
+        })
+        .toBe(true);
       await openBranch(request);
     }
     await under("Checking that now");

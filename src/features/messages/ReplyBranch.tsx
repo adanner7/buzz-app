@@ -1,5 +1,7 @@
 import {
+  createContext,
   useCallback,
+  useContext,
   useId,
   useLayoutEffect,
   useRef,
@@ -12,9 +14,36 @@ type BranchMessageProps = {
   className?: string | undefined;
 } & Partial<Record<`data-${string}`, string | boolean | undefined>>;
 
+export type ReplyBranchProps = {
+  message: ReactNode;
+  messageProps?: BranchMessageProps;
+  layout: "thread" | "continuation";
+  summary: ReactNode;
+  label: string;
+  collapseLabel: string;
+  hasReplies: boolean;
+  open: boolean;
+  depth: number;
+  onExpand(): void;
+  onCollapse(): void;
+  children: ReactNode;
+};
+
+// The summary reaches the message that places it through context, so the
+// node the message is given never changes and a memoised row stays put.
+const PlacedSummary = createContext<ReactNode>(null);
+function PlacedSummarySlot() {
+  return useContext(PlacedSummary);
+}
+const placedSummary = <PlacedSummarySlot />;
+
 /**
  * A reply with its nested replies. The branch opens from its summary and folds
  * back from its thread line.
+ *
+ * The summary follows the whole message. A host whose message draws more
+ * under itself, such as the work it started, passes `message` as a function
+ * and places the summary it is given inside the message instead.
  */
 export function ReplyBranch({
   message,
@@ -29,19 +58,8 @@ export function ReplyBranch({
   onExpand,
   onCollapse,
   children,
-}: {
-  message: ReactNode;
-  messageProps?: BranchMessageProps;
-  layout: "thread" | "continuation";
-  summary: ReactNode;
-  label: string;
-  collapseLabel: string;
-  hasReplies: boolean;
-  open: boolean;
-  depth: number;
-  onExpand(): void;
-  onCollapse(): void;
-  children: ReactNode;
+}: Omit<ReplyBranchProps, "message"> & {
+  message: ReactNode | ((summary: ReactNode) => ReactNode);
 }) {
   const panelId = useId();
   const panel = useRef<HTMLDivElement>(null);
@@ -92,6 +110,26 @@ export function ReplyBranch({
       ]);
     };
   }, []);
+  const placed = typeof message === "function";
+  const summaryBlock = hasReplies && !open && (
+    <div className={styles.replyBranchSummary}>
+      <Button
+        ref={summaryButton}
+        variant="link"
+        size="sm"
+        data-thread-summary=""
+        aria-label={label}
+        aria-expanded={false}
+        aria-controls={panelId}
+        onClick={() => {
+          focusRevealed.current = true;
+          onExpand();
+        }}
+      >
+        {summary}
+      </Button>
+    </div>
+  );
   return (
     <div
       className={styles.replyBranch}
@@ -108,27 +146,15 @@ export function ReplyBranch({
             : styles.replyBranchMessage
         }
       >
-        {message}
+        {placed ? (
+          <PlacedSummary value={summaryBlock}>
+            {message(placedSummary)}
+          </PlacedSummary>
+        ) : (
+          message
+        )}
       </div>
-      {hasReplies && !open && (
-        <div className={styles.replyBranchSummary}>
-          <Button
-            ref={summaryButton}
-            variant="link"
-            size="sm"
-            data-thread-summary=""
-            aria-label={label}
-            aria-expanded={false}
-            aria-controls={panelId}
-            onClick={() => {
-              focusRevealed.current = true;
-              onExpand();
-            }}
-          >
-            {summary}
-          </Button>
-        </div>
-      )}
+      {!placed && summaryBlock}
       <div
         id={panelId}
         ref={panel}
