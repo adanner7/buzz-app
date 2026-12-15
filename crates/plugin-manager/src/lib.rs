@@ -1646,6 +1646,18 @@ impl Manager {
         if migrate && saved {
             let _ = atomic_write(&marker, b"");
         }
+        // Grants `registry.json` cannot hold come back from beside each artifact,
+        // so every reader of an install's manifest sees what it declares.
+        for (id, installed) in r
+            .installed
+            .iter_mut()
+            .chain(r.superseded_installed.iter_mut())
+        {
+            if let Some(host) = installed.manifest.host.as_mut() {
+                host.agent_instruction_reads =
+                    self.instruction_reads_path(id, &installed.current).exists();
+            }
+        }
         Ok(r)
     }
     fn save(&self, r: &Registry) -> Result<()> {
@@ -1791,13 +1803,8 @@ impl Manager {
             } else {
                 None
             };
-            let reads = self.instruction_reads_path(&id, &p.current).exists();
             let manifest = Manifest {
                 min_buzz_version: self.saved_min_buzz_version(&id, &p.current),
-                host: p.manifest.host.map(|host| HostGrants {
-                    agent_instruction_reads: reads,
-                    ..host
-                }),
                 ..p.manifest
             };
             // The frontend does not load a plugin the catalog reports an error for.
@@ -4032,9 +4039,12 @@ mod tests {
                 .is_some_and(|host| host.agent_instruction_reads)
         };
         assert!(read(&manager));
-        assert!(read(
-            &Manager::open(Some(temp.path().into()), "test", false).unwrap()
-        ));
+        let reopened = Manager::open(Some(temp.path().into()), "test", false).unwrap();
+        assert!(read(&reopened));
+        // Unchanged access stays reloadable, though the registry omits it.
+        reopened.change("disable", "example.page").unwrap();
+        reopened.reload("example.page").unwrap();
+        assert!(read(&reopened));
     }
 
     #[test]
