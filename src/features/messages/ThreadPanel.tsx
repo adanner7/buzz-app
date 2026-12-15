@@ -2637,14 +2637,24 @@ function ThreadMessages({
           return next;
         });
       };
-      // The row places its branch's summary above the work it started.
+      // A line that can fold into a group has no work under it, and its
+      // expansion clips what it holds, a focus ring at its edge included. Its
+      // branch's summary follows the expansion.
+      const folds = row.audience === "agents" || !!row.relayedFrom?.verified;
+      // Any other row places the summary, above the work it started. A row
+      // with replies is always shown here: `groups` holds no row that has
+      // replies, so such a row is neither hidden nor grouped. Grouping a row
+      // that has replies would drop it, and its summary with it.
       const message = (summary: ReactNode) => (
-        <ActivityExpansion
-          open={!hidden.has(row.id) && !groupedIds.has(row.id)}
-          enabled={row.audience === "agents" || !!row.relayedFrom?.verified}
-        >
-          {renderMessage(row, false, summary)}
-        </ActivityExpansion>
+        <>
+          <ActivityExpansion
+            open={!hidden.has(row.id) && !groupedIds.has(row.id)}
+            enabled={folds}
+          >
+            {renderMessage(row, false, folds ? undefined : summary)}
+          </ActivityExpansion>
+          {folds && summary}
+        </>
       );
       return (
         <li

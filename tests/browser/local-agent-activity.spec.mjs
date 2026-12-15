@@ -1560,13 +1560,24 @@ for (const requestIs of [
           );
           if (!row) continue;
           const shown = (node) => !node.closest("[aria-hidden], .sr-only");
+          // Work below a message's branch summary is a row of its own, with
+          // its own name and avatar, and not part of the message's group.
+          const grouped = (node) => {
+            const work = node.closest("[data-message-activity]");
+            return !work || !!work.querySelector("[data-continues-message]");
+          };
           groups.add(
             [
-              row.querySelectorAll(
-                'button[aria-label="View Local tester profile"]',
-              ).length,
+              [
+                ...row.querySelectorAll(
+                  'button[aria-label="View Local tester profile"]',
+                ),
+              ].filter(grouped).length,
               [...row.querySelectorAll("strong")].filter(
-                (name) => shown(name) && name.textContent === "Local tester",
+                (name) =>
+                  shown(name) &&
+                  grouped(name) &&
+                  name.textContent === "Local tester",
               ).length,
             ].join(),
           );
@@ -1601,6 +1612,40 @@ for (const requestIs of [
     }
     await under("Checking that now");
     await joined(first, anyone);
+    // A reply to the agent's message gives it a closed branch, whose summary
+    // belongs to the message. The message is whole again, with its avatar,
+    // and the work goes below the summary as a row of its own, with its
+    // agent's name. Open, the branch has no summary and the work joins the
+    // message again.
+    if (requestIs === "a reply") {
+      app.relay.publish("primary", signed(2, "About that check", first));
+      await expect(branch(first)).toBeVisible();
+      await expect(named).toBeVisible();
+      await expect(
+        row(first).locator(":scope > [data-layout]").getByRole("button", {
+          name: "View Local tester profile",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect
+        .poll(async () => {
+          const [bubble, summary, cue] = await Promise.all([
+            row(first).locator("[data-message-action-anchor]").boundingBox(),
+            branch(first).boundingBox(),
+            cues.boundingBox(),
+          ]);
+          return (
+            !!bubble &&
+            !!summary &&
+            !!cue &&
+            bubble.y + bubble.height <= summary.y &&
+            summary.y + summary.height <= cue.y
+          );
+        })
+        .toBe(true);
+      await openBranch(first);
+      await joined(first, anyone);
+    }
     // Another person's messages do not move it from the agent's reply. The
     // one below the work starts with its sender's name, as below any other
     // sender's message.

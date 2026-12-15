@@ -2479,16 +2479,19 @@ html[data-keyboard-navigation] .membership .membershipName:focus-visible {
 .replyBranchSummary {
   margin-inline-start: calc(var(--size-message-avatar) + var(--space-2));
 }
-/* A comment places its summary, which keeps the comment's distance from the
-   next one: a comment that ends with its summary adds no end space. */
+/* A comment's summary is inside the comment's box: placed by its row, or
+   after a line that draws itself. A comment that ends with its summary keeps
+   its end padding, so a selected comment's outline clears the summary, and
+   gives up its end margin, so the next comment is no further away. */
 .mediaReviewThread .replyBranchSummary {
   margin-top: var(--space-3);
 }
 .mediaReviewViewer
   .mediaReviewComment:has(
+    > .replyBranchSummary:last-child,
     > [data-message-id] > .replyBranchSummary:last-child
   ) {
-  padding-bottom: 0;
+  margin-bottom: 0;
 }
 /* Summary metadata can reflow as whole avatar/count groups at narrow widths. */
 .replyBranchSummary > button {

@@ -30,7 +30,8 @@ export type ReplyBranchProps = {
 };
 
 // The summary reaches the message that places it through context, so the
-// node the message is given never changes and a memoised row stays put.
+// node the message is given is the same for as long as the branch shows a
+// summary and a memoised row stays put. A branch that shows none gives none.
 const PlacedSummary = createContext<ReactNode>(null);
 function PlacedSummarySlot() {
   return useContext(PlacedSummary);
@@ -43,7 +44,8 @@ const placedSummary = <PlacedSummarySlot />;
  *
  * The summary follows the whole message. A host whose message draws more
  * under itself, such as the work it started, passes `message` as a function
- * and places the summary it is given inside the message instead.
+ * and places the summary it is given inside the message instead. The function
+ * is given nothing while the branch is open or has no replies.
  */
 export function ReplyBranch({
   message,
@@ -148,7 +150,7 @@ export function ReplyBranch({
       >
         {placed ? (
           <PlacedSummary value={summaryBlock}>
-            {message(placedSummary)}
+            {message(summaryBlock ? placedSummary : null)}
           </PlacedSummary>
         ) : (
           message

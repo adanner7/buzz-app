@@ -286,7 +286,8 @@ export type MessageRowProps = {
 type InternalMessageRowProps = MessageRowProps & {
   mediaSeek?: MediaSeek | undefined;
   /** The summary of the row's reply branch, from the host that draws the
-   * branch. It follows the message, above the work the message started. */
+   * branch, only while the branch shows one. It follows the message, above
+   * the work the message started, which then does not join the row's group. */
   branchSummary?: ReactNode;
 };
 
@@ -1700,7 +1701,9 @@ function MessageRowContent({
     active && session && scope && extensions?.accessories ? (
       <MessageGroupContext
         value={
-          anchorsWork
+          // A summary ends the row: work under it is a row of its own, as it
+          // is under a request, and the message keeps its avatar.
+          anchorsWork && !branchSummary
             ? {
                 avatar,
                 join: joinGroup,

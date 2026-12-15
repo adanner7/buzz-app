@@ -5426,7 +5426,7 @@ it("identifies the author on each activity summary in a message group", () => {
   }
 });
 
-it("shows a branch summary under a quiet line, which stays closed", () => {
+it("shows a branch summary with a quiet line", () => {
   try {
     renderDom(
       <MessageRow
