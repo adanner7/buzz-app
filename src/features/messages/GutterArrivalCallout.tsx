@@ -234,8 +234,16 @@ export function GutterArrivalCallout({
   }, [anchorRef, side, syncRim]);
   positionRef.current = position;
 
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  const interactiveRef = useRef(interactive);
+  interactiveRef.current = interactive;
+
   // Promote to the top layer and dismiss/hide when the owning pane is concealed
   // (e.g. inactive tab under inert/aria-hidden) or covered by an active overlay.
+  // Keep this effect independent of callback identity and interactive state so
+  // timeline rerenders (phase changes, pause toggles, burst appends) never call
+  // hidePopover() on an open popover and steal keyboard focus out of the card.
   useLayoutEffect(() => {
     const positioner = positionerRef.current;
     if (!positioner) return;
@@ -243,7 +251,7 @@ export function GutterArrivalCallout({
       const anchor = anchorRef.current;
       if (anchor && !isGutterPaneVisible(anchor)) {
         positioner.hidePopover?.();
-        if (interactive) onDismiss();
+        if (interactiveRef.current) onDismissRef.current();
         return;
       }
       if (anchor && behindActiveOverlay(anchor, positioner)) {
@@ -267,7 +275,7 @@ export function GutterArrivalCallout({
         /* Already closed or detached. */
       }
     };
-  }, [anchorRef, interactive, onDismiss]);
+  }, [anchorRef]);
 
   // Track anchor, card size, Virtua item displacement, scroller scroll, and resize.
   useLayoutEffect(() => {
@@ -435,11 +443,11 @@ export function GutterArrivalCallout({
       event.preventDefault();
       event.stopPropagation();
       if (focusInCard) anchor?.focus({ preventScroll: true });
-      onDismiss();
+      onDismissRef.current();
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [interactive, anchorRef, onDismiss]);
+  }, [interactive, anchorRef]);
 
   const visible = rows.slice(-ARRIVAL_VISIBLE_BURST_ITEMS);
   const visibleIdsKey = visible.map((row) => row.id).join("\0");
@@ -476,14 +484,16 @@ export function GutterArrivalCallout({
 
   // When an interactive callout is superseded into settling or unmounted while
   // one of its items owns keyboard focus, transfer focus synchronously to its
-  // persistent gutter mark before React detaches the DOM node.
+  // persistent gutter mark. Checking in the `!interactive` layout effect body
+  // runs after React's mutation-phase selection restoration when the settling
+  // popover stays mounted, while cleanup handles direct unmount.
   useLayoutEffect(() => {
-    if (!interactive) return;
-    const card = cardRef.current;
-    const anchor = anchorRef.current;
-    return () => {
-      const currentCard = cardRef.current ?? card;
-      const currentAnchor = anchorRef.current ?? anchor;
+    const restoreToMark = (
+      fallbackCard?: HTMLDivElement | null,
+      fallbackAnchor?: HTMLButtonElement | null,
+    ) => {
+      const currentCard = cardRef.current ?? fallbackCard;
+      const currentAnchor = anchorRef.current ?? fallbackAnchor;
       if (
         currentCard &&
         typeof document !== "undefined" &&
@@ -493,6 +503,15 @@ export function GutterArrivalCallout({
       ) {
         currentAnchor.focus({ preventScroll: true });
       }
+    };
+    if (!interactive) {
+      restoreToMark();
+      return;
+    }
+    const card = cardRef.current;
+    const anchor = anchorRef.current;
+    return () => {
+      restoreToMark(card, anchor);
     };
   }, [interactive, anchorRef]);
 

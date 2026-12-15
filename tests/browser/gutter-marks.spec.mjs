@@ -886,6 +886,7 @@ test("live gutter arrivals reveal in a clamped seam callout with R1 rim, hover p
 });
 
 test("a paused arrival callout tracks its gutter mark when earlier content grows in a short history", async ({
+  browserName,
   page,
 }) => {
   const server = await createServer({
@@ -943,17 +944,48 @@ test("a paused arrival callout tracks its gutter mark when earlier content grows
     expect(enterBox.x).toBe(holdBox.x);
     expect(enterBox.width).toBe(holdBox.width);
 
-    // Switch back to full motion, arrive on a fresh seam, focus to pause, and
-    // verify the paused callout tracks its mark when earlier content grows.
+    // Switch back to full motion, arrive on a fresh seam, Tab from the gutter
+    // mark onto the arrival item, and verify native popover focus survives
+    // both the enter -> hold phase transition and a coalesced same-seam burst,
+    // while the paused callout tracks its mark when earlier content grows.
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.getByRole("button", { name: "Arrive chat" }).click();
     await virtuaIdle(page, history);
     await page.getByRole("button", { name: "Arrive short" }).click();
     await expect(activeCallout).toBeVisible();
-    await activeCallout.getByRole("button").first().focus();
+    await expect(activeCallout).toHaveAttribute("data-phase", "enter");
+    const activeMark = history.locator("[data-gutter-side]").last();
+    await activeMark.focus();
+    const tabKey =
+      browserName === "webkit" && process.platform === "darwin"
+        ? "Alt+Tab"
+        : "Tab";
+    await page.keyboard.press(tabKey);
+    const firstArrivalItem = activeCallout.getByRole("button", {
+      name: /^Review: Review: Verify arrival preview motion polish by /,
+    });
+    await expect(firstArrivalItem).toBeFocused();
+
+    // Phase transition (enter -> hold) rerenders ChannelTimeline with a fresh
+    // inline onDismiss; the native popover must stay open and retain focus.
+    await page.clock.runFor(400);
+    await expect(activeCallout).toHaveAttribute("data-phase", "hold");
+    await expect(firstArrivalItem).toBeFocused();
+
+    // Coalescing a second arrival into the same seam must also keep focus and
+    // focus-pause intact without hiding and reopening the native popover.
+    await page
+      .getByRole("button", { name: "Arrive bounded" })
+      .evaluate((button) => button.click());
+    await expect(
+      activeCallout.getByText("Release checklist and preview screenshots"),
+    ).toBeVisible();
+    await expect(firstArrivalItem).toBeFocused();
+    await page.clock.runFor(4500);
+    await expect(activeCallout).toBeVisible();
+    await expect(firstArrivalItem).toBeFocused();
 
     const earlierMark = history.locator("[data-gutter-side]").first();
-    const activeMark = history.locator("[data-gutter-side]").last();
     const markBefore = await activeMark.boundingBox();
     const cardBefore = await activeCallout.boundingBox();
     expect(markBefore).not.toBeNull();

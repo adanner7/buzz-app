@@ -84,11 +84,27 @@ beforeEach(() => {
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   originalShowPopover = HTMLElement.prototype.showPopover;
   originalHidePopover = HTMLElement.prototype.hidePopover;
+  const popoverFocusReturn = new WeakMap<HTMLElement, HTMLElement | null>();
   HTMLElement.prototype.showPopover = function () {
+    popoverFocusReturn.set(
+      this,
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null,
+    );
     this.style.display = "block";
   };
   HTMLElement.prototype.hidePopover = function () {
+    const active = document.activeElement;
     this.style.display = "none";
+    if (active instanceof HTMLElement && this.contains(active)) {
+      const previous = popoverFocusReturn.get(this);
+      if (previous?.isConnected && !this.contains(previous)) {
+        previous.focus();
+      } else {
+        active.blur();
+      }
+    }
   };
   vi.stubGlobal(
     "ResizeObserver",
