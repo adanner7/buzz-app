@@ -1,20 +1,25 @@
 diff --git a/dist/core.esm.js b/dist/core.esm.js
-index 3cc765e96338bfac3d3d8ee540925833513af367..24658e5532801cb72ccfa8afd416c59d94bb3a07 100644
+index 3cc765e96338bfac3d3d8ee540925833513af367..97cd79ec9c17613bfc79ce9346330f3404a731e0 100644
 --- a/dist/core.esm.js
 +++ b/dist/core.esm.js
-@@ -1814,7 +1814,10 @@ function useAutoScroller(_ref) {
+@@ -1814,7 +1814,15 @@ function useAutoScroller(_ref) {
  
      const scrollLeft = scrollSpeed.current.x * scrollDirection.current.x;
      const scrollTop = scrollSpeed.current.y * scrollDirection.current.y;
 -    scrollContainer.scrollBy(scrollLeft, scrollTop);
-+    // WebKit's page and compositor round a fractional scrollBy differently and
-+    // drift apart, so the list is painted away from where it responds.
++    // WebKit's page and compositor round a scrollBy differently and drift
++    // apart, so the list is painted away from where it responds. Whole steps
++    // alone are not enough: page zoom makes them fractional again. Setting the
++    // position does not drift. An idle axis is left alone, and so is a
++    // non-finite step (a threshold of 0 divides by zero): scrollBy ignored
++    // that, and setting it would jump the list to 0.
 +    const whole = value => Math.sign(value) * Math.ceil(Math.abs(value));
-+    scrollContainer.scrollBy(whole(scrollLeft), whole(scrollTop));
++    if (scrollLeft && Number.isFinite(scrollLeft)) scrollContainer.scrollLeft += whole(scrollLeft);
++    if (scrollTop && Number.isFinite(scrollTop)) scrollContainer.scrollTop += whole(scrollTop);
    }, []);
    const sortedScrollableAncestors = useMemo(() => order === TraversalOrder.TreeOrder ? [...scrollableAncestors].reverse() : scrollableAncestors, [order, scrollableAncestors]);
    useEffect(() => {
-@@ -2994,7 +2997,12 @@ const DndContext = /*#__PURE__*/memo(function DndContext(_ref) {
+@@ -2994,7 +3002,12 @@ const DndContext = /*#__PURE__*/memo(function DndContext(_ref) {
    // window scroll delta
  
    const appliedTranslate = usesDragOverlay ? modifiedTranslate : add(modifiedTranslate, activeNodeScrollDelta);

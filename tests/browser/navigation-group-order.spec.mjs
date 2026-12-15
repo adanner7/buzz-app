@@ -402,7 +402,9 @@ test.describe("a list taller than the window", () => {
   });
 
   // Only WebKit on macOS goes wrong here: it can show a list that a drag
-  // auto-scrolled away from where the page has it. Other engines pass either way.
+  // auto-scrolled away from where the page has it. Other engines pass either
+  // way. CI runs WebKit on Linux, which does not have the fault, so only a
+  // local macOS WebKit run can fail this.
   test("the list still scrolls from where it is shown after a drag auto-scrolls it", async ({
     page,
     app,
