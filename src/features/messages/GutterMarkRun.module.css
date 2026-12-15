@@ -104,22 +104,66 @@
   box-shadow: 0 0 0 var(--space-half) var(--border-accent);
 }
 /* Resting marks recede into the gutter on hover-capable pointers until hovered,
- * keyboard-focused, expanded, or holding their preview card open. Touch keeps
- * full prominence since it has no hover state. */
+ * keyboard-focused, expanded, or holding their preview card open. Text, icons,
+ * and count pills step down through opaque semantic roles so contrast clears AA
+ * at rest, while avatar artwork fades against its opaque backing fill. Touch
+ * keeps full prominence since it has no hover state. */
 @media (hover: hover) and (pointer: fine) {
-  .mark {
+  .mark .face :is(img, video, svg) {
     opacity: 0.55;
   }
-  .mark:is(:hover, [aria-expanded="true"], [data-popup-open]),
-  html[data-keyboard-navigation] .mark:focus-visible {
+  .mark .face [data-avatar-fallback] {
+    color: var(--text-metadata);
+  }
+  .mark .badge {
+    color: var(--text-quiet-control);
+  }
+  .mark .count {
+    background: var(--affordance-selected);
+    color: var(--text-metadata);
+  }
+  .mark:is(:hover, [aria-expanded="true"], [data-popup-open])
+    .face
+    :is(img, video, svg),
+  html[data-keyboard-navigation]
+    .mark:focus-visible
+    .face
+    :is(img, video, svg) {
     opacity: 1;
+  }
+  .mark:is(:hover, [aria-expanded="true"], [data-popup-open])
+    .face
+    [data-avatar-fallback],
+  html[data-keyboard-navigation]
+    .mark:focus-visible
+    .face
+    [data-avatar-fallback] {
+    color: var(--text-subtle);
+  }
+  .mark:is(:hover, [aria-expanded="true"], [data-popup-open]) .badge,
+  html[data-keyboard-navigation] .mark:focus-visible .badge {
+    color: var(--text-subtle);
+  }
+  .mark:is(:hover, [aria-expanded="true"], [data-popup-open]) .count,
+  html[data-keyboard-navigation] .mark:focus-visible .count {
+    background: var(--surface-inverse);
+    color: var(--text-inverse);
   }
 }
 @media (hover: hover) and (pointer: fine) and (
     prefers-reduced-motion: no-preference
   ) {
-  .mark {
+  .mark .face :is(img, video, svg) {
     transition: opacity var(--duration-state) var(--easing-state);
+  }
+  .mark .face [data-avatar-fallback],
+  .mark .badge {
+    transition: color var(--duration-state) var(--easing-state);
+  }
+  .mark .count {
+    transition:
+      background-color var(--duration-state) var(--easing-state),
+      color var(--duration-state) var(--easing-state);
   }
 }
 .tray {
