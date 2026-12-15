@@ -4,6 +4,7 @@ import { useCopyFeedback } from "../../shared/CopyFeedback";
 import {
   isLatestClipboardWrite,
   noteClipboardWrite,
+  writeClipboardPendingText,
   writeClipboardText,
 } from "../../shared/clipboard";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
@@ -364,12 +365,15 @@ function writeActionText(
   // Written at once when it can be, while the click still counts as the user's.
   const value = text();
   if (typeof value === "string") return writeClipboardText(value, request);
-  return value.then((resolved) => {
-    if (!current()) throw new Error("copy() was superseded");
-    if (typeof resolved !== "string")
-      throw new TypeError("copy() must resolve to a string");
-    return writeClipboardText(resolved, request);
-  });
+  return writeClipboardPendingText(
+    value.then((resolved) => {
+      if (!current()) throw new Error("copy() was superseded");
+      if (typeof resolved !== "string")
+        throw new TypeError("copy() must resolve to a string");
+      return resolved;
+    }),
+    request,
+  );
 }
 
 // Marks this host as drawing `FileCardProps.action`.

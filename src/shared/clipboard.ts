@@ -32,9 +32,42 @@ export function writeClipboardText(
 ): Promise<void> {
   // A copy that took its place in line before it had the text keeps that place.
   if (request === undefined) noteClipboardWrite();
-  return isTauri() && /Mac/.test(navigator.platform)
+  return writePlainText(text);
+}
+
+function writePlainText(text: string): Promise<void> {
+  return hostWritesText()
     ? invoke("clipboard_write_text", { text })
     : navigator.clipboard.writeText(text);
+}
+
+function hostWritesText(): boolean {
+  return isTauri() && /Mac/.test(navigator.platform);
+}
+
+function canWriteItems(): boolean {
+  return (
+    typeof ClipboardItem !== "undefined" &&
+    typeof navigator.clipboard?.write === "function"
+  );
+}
+
+/** Copies text that is still being read, such as a file's contents. A browser
+ * write starts now, inside the click, with the text to follow: WebKit refuses
+ * a write that starts after an await. A rejected `text` writes nothing. */
+export function writeClipboardPendingText(
+  text: Promise<string>,
+  request?: number,
+): Promise<void> {
+  if (request === undefined) noteClipboardWrite();
+  if (hostWritesText() || !canWriteItems()) return text.then(writePlainText);
+  const blob = text.then(
+    (resolved) => new Blob([resolved], { type: "text/plain" }),
+  );
+  const write = navigator.clipboard.write([
+    new ClipboardItem({ "text/plain": blob }),
+  ]);
+  return Promise.all([write, blob]).then(() => undefined);
 }
 
 /** Keep semantic HTML and its plain-text alternative together.

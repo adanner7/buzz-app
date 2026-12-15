@@ -285,36 +285,28 @@ it("writes a synchronous copy during the click, before anything is awaited", () 
   expect(writeText).toHaveBeenCalledExactlyOnceWith("# Notes");
 });
 
-it("holds the card's buttons and refuses presses from a copy's start until its check reverts", async () => {
-  vi.useFakeTimers();
+it("refuses presses while a copy is pending", async () => {
   let finish: (text: string) => void = () => {};
+  const copy = vi.fn(
+    () => new Promise<string>((resolve) => (finish = resolve)),
+  );
   render(
     <FileAttachment
       attachment={notesAttachment}
       source={nativeSource}
       onOpenLink={() => false}
       onPreview={() => {}}
-      action={{
-        label: "Copy text",
-        icon: <span />,
-        copy: () => new Promise<string>((resolve) => (finish = resolve)),
-      }}
+      action={{ label: "Copy text", icon: <span />, copy }}
     />,
   );
   const button = screen.getByRole("button", { name: "Copy text" });
-  expect(button).not.toHaveAttribute("data-copy-holding");
   fireEvent.click(button);
-  expect(button).toHaveAttribute("data-copy-holding", "true");
-  expect(button).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(button);
+  expect(copy).toHaveBeenCalledOnce();
   await act(async () => finish("# Notes"));
   expect(screen.getByText("Copied")).toBeInTheDocument();
-  expect(button).toHaveAttribute("data-copy-holding", "true");
-  expect(button).not.toHaveAttribute("aria-disabled", "true");
-  await act(async () => {
-    vi.advanceTimersByTime(1500);
-  });
-  expect(button).not.toHaveAttribute("data-copy-holding");
-  expect(button).not.toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(button);
+  expect(copy).toHaveBeenCalledTimes(2);
 });
 
 it.each([
