@@ -441,6 +441,8 @@ function LiveNewMessage(
   return <NewMessage {...props} channels={channels} />;
 }
 
+const subscribeNever = () => () => {};
+
 function ChannelWorkspace({
   extensions,
   chatMenus,
@@ -914,8 +916,18 @@ function ChannelWorkspace({
   const membersRequested =
     navigation?.target.kind === "conversation" &&
     navigation.target.panel === "members";
+  // This page stays presented beneath Settings. Its Members dialog belongs to
+  // its own visit, so it shows only while that visit is the one on screen and
+  // returns with it.
+  const visitEntryId = navigation?.entryId;
+  const visitOnScreen = useSyncExternalStore(
+    navigator?.subscribe ?? subscribeNever,
+    () => !navigator || navigator.snapshot().entry.id === visitEntryId,
+  );
   const membersOpen =
-    (navigator ? membersRequested : membersChannel === current?.id) &&
+    (navigator
+      ? membersRequested && visitOnScreen
+      : membersChannel === current?.id) &&
     !!current &&
     current.channelType !== "solo";
   useLayoutEffect(() => {
@@ -3898,6 +3910,7 @@ function ChannelWorkspace({
           channelId={current.id}
           communities={communities}
           membership={membership}
+          navigator={navigator}
           // Routed Members is a navigation visit; without a navigator it is local.
           visit={!!navigator}
           close={() => setMembersOpen(false)}

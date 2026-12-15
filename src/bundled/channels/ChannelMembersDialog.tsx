@@ -930,18 +930,20 @@ export function ChannelMembersDialog({
   const manageInviteLinks =
     navigator && inviteScope
       ? () => {
-          // Retire this dialog's visit first, so Settings never opens beneath
-          // it and Back from Settings returns to the conversation. Settings
-          // owns focus from here.
+          // Settings opens over this dialog's visit, which stays in history:
+          // closing Settings returns here. Settings owns focus meanwhile.
           openingDestination.current = true;
-          close();
-          void navigator.open({
-            version: 1,
-            kind: "settings",
-            section: MEMBERSHIP_SECTION,
-            route: { version: 1, params: "links" },
-            scope: inviteScope,
-          });
+          void navigator
+            .open({
+              version: 1,
+              kind: "settings",
+              section: MEMBERSHIP_SECTION,
+              route: { version: 1, params: "invite" },
+              scope: inviteScope,
+            })
+            .finally(() => {
+              openingDestination.current = false;
+            });
         }
       : undefined;
   // Only the host's own channel picker offers community invites.
@@ -2324,12 +2326,7 @@ export function ChannelMembersDialog({
     >
       <Button onClick={() => void copy()}>
         <span aria-live="polite">
-          {copyStatus === "Link copied"
-            ? "Link copied"
-            : // A channel's dialog can also hold a community invite link.
-              place === "channel" && !shareLink
-              ? "Copy channel link"
-              : "Copy link"}
+          {copyStatus === "Link copied" ? "Link copied" : "Copy link"}
         </span>
       </Button>
     </Tooltip>
@@ -3025,12 +3022,10 @@ export function ChannelMembersDialog({
                 </ul>
               </section>
             )}
-            {inviteCommunity && membership && community && (
+            {inviteCommunity && membership && manageInviteLinks && (
               <ChannelInviteSection
                 membership={membership}
-                community={inviteCommunity}
-                communityName={community.name}
-                onManageLinks={manageInviteLinks}
+                onInvite={manageInviteLinks}
               />
             )}
             {nameError && (

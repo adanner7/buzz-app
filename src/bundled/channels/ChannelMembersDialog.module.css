@@ -259,17 +259,3 @@
     max-width: 100%;
   }
 }
-/* Inviting someone new to the community, below the member list. */
-.invite {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  min-width: 0;
-  padding-inline: var(--space-control-inset);
-}
-.inviteSettings {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-4);
-}

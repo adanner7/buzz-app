@@ -9,16 +9,21 @@ import {
 import type { Member, Role } from "../../features/communities/roster";
 
 export {
-  mintInvite,
-  type Invite,
-} from "../../features/communities/useInviteMint";
-export {
   MEMBERSHIP_KIND,
   membersFromSnapshot,
   type Member,
   type Role,
 } from "../../features/communities/roster";
 
+export type Invite = {
+  invite_id: string;
+  code: string;
+  url: string;
+  /** Unix seconds, or null for a link that never expires. */
+  expires_at: number | null;
+  max_uses: number | null;
+  uses_remaining: number | null;
+};
 /** A listed invite; the relay never returns its code. */
 export type InviteSummary = {
   id: string;
@@ -50,6 +55,28 @@ export function allowedActions(
   if (actor !== "owner") return [];
   return [target.role === "admin" ? "demote" : "promote", "remove"];
 }
+
+/**
+ * Mints a link; a null `ttl_secs` makes one that never expires, and `confirm`
+ * acknowledges that on a relay requiring membership.
+ */
+export const mintInvite = (
+  community: string,
+  ttl_secs: number | null,
+  max_uses: number | null,
+  confirm = false,
+) =>
+  communityRequest<Invite>(
+    community,
+    "invite",
+    ttl_secs === null
+      ? {
+          never_expires: true,
+          ...(confirm && { confirm_never_expires: true }),
+          max_uses,
+        }
+      : { ttl_secs, max_uses },
+  );
 
 /** One page of the community's invites, newest first. */
 export const listInvites = (community: string, before?: string) =>

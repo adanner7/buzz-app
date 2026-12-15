@@ -250,10 +250,9 @@ if that desktop app is up and running.
   makes a copy for a password manager. Without a copy, a lost key means a lost
   identity. Never paste a private key into a chat.
 - **More communities.** Use **Join a community** in the community picker with an
-  invite link or address. To bring people in, use **Invite to community** there,
-  **Membership**, or **Invite someone new** in a channel's **Share access**. The
-  link brings them into the community, not the channel. An invite's expiry can be **Never expires** on relays
-  that support it.
+  invite link or address. To bring people in, use **Invite to community** there
+  or in **Membership**; a channel's **Share access** links there too. An
+  invite's expiry can be **Never expires** on relays that support it.
 - **Phone.** **Settings → Mobile app** signs the phone in with the same account,
   or pairs it with a QR code.
 

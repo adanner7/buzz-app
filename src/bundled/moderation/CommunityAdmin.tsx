@@ -47,6 +47,7 @@ import { SearchField } from "../../shared/design-system/ui/SearchField";
 import {
   allowedActions,
   changeMember,
+  mintInvite,
   type Action,
   type Member,
   type MemberChange,
@@ -57,11 +58,7 @@ import {
 } from "./membership";
 import { avatarMedia } from "../../shared/avatar-source";
 import { writeClipboardText } from "../../shared/clipboard";
-import {
-  INVITE_EXPIRY,
-  INVITE_USES,
-  useInviteMint,
-} from "../../features/communities/useInviteMint";
+import { NEVER_EXPIRES_REFUSAL } from "../../features/communities/admin-protocol";
 import { nativeIdentityEnabled } from "../../features/identity/service";
 import {
   QrCode,
@@ -74,6 +71,22 @@ import { DIRECT_MEMBER_ADD_ENABLED } from "./features";
 import { canShareInvite, shareInvite } from "./shareInvite";
 import { InviteLinks } from "./InviteLinks";
 
+const DAY = 24 * 60 * 60;
+const NEVER = "never";
+const EXPIRY = [
+  ...[1, 3, 7, 30].map((days) => ({
+    value: String(days * DAY),
+    label: days === 1 ? "1 day" : `${days} days`,
+  })),
+  { value: NEVER, label: "Never expires" },
+];
+const USES = [
+  { value: "", label: "No limit" },
+  ...[1, 5, 10, 25].map((uses) => ({
+    value: String(uses),
+    label: uses === 1 ? "1 use" : `${uses} uses`,
+  })),
+];
 const message = (reason: unknown) =>
   reason instanceof Error ? reason.message : String(reason);
 const STALE = "The member list is out of date. Retry before making changes.";
@@ -549,6 +562,8 @@ function MembershipContent({
   const open = method === "invite";
   const [linksVisited, setLinksVisited] = useState(false);
   if (method === "links" && !linksVisited) setLinksVisited(true);
+  const [ttl, setTtl] = useState(String(30 * DAY));
+  const [uses, setUses] = useState("");
   const [identity, setIdentity] = useState("");
   const [role, setRole] = useState<"admin" | "member">("member");
   const [adding, setAdding] = useState(false);
@@ -565,24 +580,71 @@ function MembershipContent({
   } | null>(null);
   // One minted link per settings. A missing entry mints automatically for an
   // expiring link; a permanent link waits for the admin to create it.
-  const invite = useInviteMint(community);
-  const { current, never, mint: mintLink, discard, requested } = invite;
+  const settings = `${ttl}:${uses}`;
+  const never = ttl === NEVER;
+  const [link, setLink] = useState<{
+    settings: string;
+    url?: string;
+    failed?: boolean;
+    unsupported?: boolean;
+    // The relay requires membership; the admin must confirm a permanent link.
+    confirm?: boolean;
+  } | null>(null);
+  // Generation counter: a completion from an older request is ignored.
+  const minting = useRef(0);
+  // StrictMode replays effects; never mint twice for the same settings.
+  const requested = useRef("");
+  const current = link?.settings === settings ? link : null;
   const locked = stale || refreshing;
-  const pending = current ? invite.pending : !locked && !never;
+  const pending = current
+    ? !current.url &&
+      !current.failed &&
+      !current.unsupported &&
+      !current.confirm
+    : !locked && !never;
   const mint = useCallback(
     (confirm = false) => {
       if (!active() || locked) return;
+      requested.current = settings;
+      const request = ++minting.current;
+      setLink({ settings });
       setCopied(false);
       setError("");
-      void mintLink(confirm).then((failure) => {
-        if (failure) setError(failure.error);
-      });
+      mintInvite(
+        community,
+        never ? null : Number(ttl),
+        uses ? Number(uses) : null,
+        confirm,
+      ).then(
+        (invite) => {
+          if (minting.current !== request) return;
+          // An older relay ignores never_expires and returns a finite link.
+          setLink(
+            never && invite.expires_at !== null
+              ? { settings, unsupported: true }
+              : { settings, url: invite.url },
+          );
+        },
+        (reason) => {
+          if (minting.current !== request) return;
+          requested.current = "";
+          if (never && !confirm && message(reason) === NEVER_EXPIRES_REFUSAL) {
+            setLink({ settings, confirm: true });
+            return;
+          }
+          setLink({ settings, failed: true });
+          setError(message(reason));
+        },
+      );
     },
-    [active, locked, mintLink],
+    [active, locked, community, settings, never, ttl, uses],
   );
   // New settings discard the previous link and any request still in flight.
   function choose(set: (value: string) => void) {
     return (value: string) => {
+      ++minting.current;
+      requested.current = "";
+      setLink(null);
       setCopied(false);
       set(value);
     };
@@ -590,17 +652,19 @@ function MembershipContent({
   useEffect(() => {
     if (open) return;
     // A new visit needs a fresh link: the previous one may be exhausted.
-    discard();
+    ++minting.current;
+    requested.current = "";
+    setLink(null);
     setQr(null);
     setCopied(false);
     setError("");
-  }, [open, discard]);
+  }, [open]);
   useEffect(() => {
     // Visiting a sharing tab, or changing its settings, creates the link to
     // share, unless it would never expire.
-    if (!open || never || current || requested()) return;
+    if (!open || never || current || requested.current === settings) return;
     mint();
-  }, [open, never, current, requested, mint]);
+  }, [open, never, current, settings, mint]);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 2000);
@@ -728,10 +792,10 @@ function MembershipContent({
               <AlertDialog
                 title="Create a permanent link?"
                 description="This community requires membership. Anyone with this link can join until you revoke it."
-                onClose={discard}
+                onClose={() => setLink(null)}
                 actions={
                   <>
-                    <Button onClick={discard}>Cancel</Button>
+                    <Button onClick={() => setLink(null)}>Cancel</Button>
                     <Button
                       variant="primary"
                       disabled={locked}
@@ -842,9 +906,9 @@ function MembershipContent({
                 <span className="text-body-sm">Expires after</span>
                 <Choice
                   label="Choose invite expiry"
-                  value={invite.ttl}
-                  options={INVITE_EXPIRY}
-                  onChange={choose(invite.setTtl)}
+                  value={ttl}
+                  options={EXPIRY}
+                  onChange={choose(setTtl)}
                   // Stays usable while a link is made, so the closing menu can
                   // return focus to it; the newest choice's link wins.
                   disabled={locked}
@@ -854,9 +918,9 @@ function MembershipContent({
                 <span className="text-body-sm">Max uses</span>
                 <Choice
                   label="Choose maximum invite uses"
-                  value={invite.uses}
-                  options={INVITE_USES}
-                  onChange={choose(invite.setUses)}
+                  value={uses}
+                  options={USES}
+                  onChange={choose(setUses)}
                   disabled={locked}
                 />
               </div>

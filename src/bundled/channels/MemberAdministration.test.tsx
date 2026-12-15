@@ -2441,7 +2441,7 @@ it("shows action feedback above the member list so a long roster cannot hide it"
   vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(
     new Error("Clipboard unavailable"),
   );
-  await t.user.click(screen.getByRole("button", { name: "Copy channel link" }));
+  await t.user.click(screen.getByRole("button", { name: "Copy link" }));
   aboveList(await screen.findByText("Couldn’t copy the link."));
   t.write.mockRejectedValueOnce(
     new PublishRejected(
