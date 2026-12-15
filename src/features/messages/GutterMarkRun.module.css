@@ -103,6 +103,25 @@
 .mark[aria-expanded="true"] {
   box-shadow: 0 0 0 var(--space-half) var(--border-accent);
 }
+/* Resting marks recede into the gutter on hover-capable pointers until hovered,
+ * keyboard-focused, expanded, or holding their preview card open. Touch keeps
+ * full prominence since it has no hover state. */
+@media (hover: hover) and (pointer: fine) {
+  .mark {
+    opacity: 0.55;
+  }
+  .mark:is(:hover, [aria-expanded="true"], [data-popup-open]),
+  html[data-keyboard-navigation] .mark:focus-visible {
+    opacity: 1;
+  }
+}
+@media (hover: hover) and (pointer: fine) and (
+    prefers-reduced-motion: no-preference
+  ) {
+  .mark {
+    transition: opacity var(--duration-state) var(--easing-state);
+  }
+}
 .tray {
   margin-inline: calc(var(--size-message-avatar) + var(--space-3));
   padding-block: var(--space-3);
