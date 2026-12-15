@@ -23,13 +23,9 @@
   display: flex;
   flex: 0 0 auto;
 }
-/* The switcher hugs its longest row between the compact and wide popover
-   widths; past the wide width a name truncates. */
 .item {
   position: relative;
   display: flex;
-  min-width: 14rem;
-  max-width: 24rem;
 }
 /* A pulled row dims in place, as sidebar rows do; the shared insertion line
    marks where it lands. */
