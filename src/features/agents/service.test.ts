@@ -3361,33 +3361,46 @@ describe("guarded plugin wakes", () => {
     });
   }
 
-  it("retries a confirmed message wake after its queued guard needs fresh proof", async () => {
-    const operationId = "release-ready";
+  async function confirmedWake(
+    operationId: string,
+    access: () => "allowed" | "denied" | "unknown" = () => "allowed",
+  ) {
     savedWake(operationId);
     const post = vi.fn();
     const f = await setup({
       supportsGuardedWake: true,
       extend: ({ native, session }) => {
         Object.assign(native, { signMessage: vi.fn(), postMessage: post });
-        Object.assign(session, { agentMessageAccess: () => "allowed" });
+        Object.assign(session, { agentMessageAccess: access });
       },
     });
-    const busy = runnerGate();
-    const started = runnerGate();
-    const admitted = runnerGate();
-    try {
-      await f.service.create({ type: "example/echo", name: "Echo" });
-      f.plugin.agents.addTool({
-        name: "release_post",
-        description: "Post an update.",
-        inputSchema: { type: "object" },
-        async call() {
-          return "ok";
-        },
-      });
-      const delivery = f.plugin.agents.messageDelivery;
-      if (!delivery?.supportsPendingGuard)
-        throw new Error("Expected wake delivery");
+    onTestFinished(() => f.ctx.fiber.dispose());
+    await f.service.create({ type: "example/echo", name: "Echo" });
+    f.plugin.agents.addTool({
+      name: "release_post",
+      description: "Post an update.",
+      inputSchema: { type: "object" },
+      async call() {
+        return "ok";
+      },
+    });
+    const delivery = f.plugin.agents.messageDelivery;
+    if (!delivery?.supportsPendingGuard)
+      throw new Error("Expected wake delivery");
+    return { ...f, delivery, post };
+  }
+
+  it.each(["plugin proof", "host proof", "same-session reconnect"] as const)(
+    "retries a confirmed message wake deferred by %s while queued",
+    async (change) => {
+      const operationId = "release-ready";
+      const access = vi.fn<() => "allowed" | "unknown">(() => "allowed");
+      const f = await confirmedWake(operationId, access);
+      const { delivery, post } = f;
+      const busy = runnerGate();
+      const started = runnerGate();
+      const admitted = runnerGate();
+      onTestFinished(() => busy.resolve());
       f.run.mockImplementationOnce(async () => {
         started.resolve();
         await busy.promise;
@@ -3403,7 +3416,9 @@ describe("guarded plugin wakes", () => {
       });
       const deferred = expect(first).resolves.toEqual({ status: "pending" });
       await admitted.promise;
-      current = "pending";
+      if (change === "plugin proof") current = "pending";
+      else if (change === "host proof") access.mockReturnValue("unknown");
+      else f.recover();
       busy.resolve();
       await deferred;
       await expect(delivery.status(bot, operationId)).resolves.toMatchObject({
@@ -3412,6 +3427,7 @@ describe("guarded plugin wakes", () => {
       });
       expect(f.run).toHaveBeenCalledOnce();
 
+      access.mockReturnValue("allowed");
       current = true;
       f.run.mockImplementationOnce((next) => {
         if (!next.current()) return;
@@ -3425,10 +3441,57 @@ describe("guarded plugin wakes", () => {
       await expect(retry()).resolves.toEqual({ status: "delivered" });
       expect(f.run).toHaveBeenCalledTimes(2);
       expect(post).not.toHaveBeenCalled();
-    } finally {
-      busy.resolve();
-      await f.ctx.fiber.dispose();
+    },
+  );
+
+  it("keeps a deferred wake pending when its retry reaches the admission limit", async () => {
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    onTestFinished(() => clock.mockRestore());
+    const operationId = "release-ready";
+    const f = await confirmedWake(operationId);
+    f.run.mockImplementation((turn) => {
+      if (turn.current()) turn.accepted?.();
+    });
+    for (let attempt = 0; attempt < 59; attempt++) {
+      await expect(
+        f.plugin.agents.wake(bot, wake, { current: () => true }),
+      ).resolves.toEqual({
+        status: "delivered",
+      });
     }
+    let proof: true | "pending" = true;
+    const deliver = () =>
+      f.delivery.wake(bot, operationId, bot, wake, { current: () => proof });
+    f.run.mockImplementationOnce((turn) => {
+      proof = "pending";
+      if (turn.current()) turn.accepted?.();
+    });
+    await expect(deliver()).resolves.toEqual({ status: "pending" });
+    proof = true;
+    await expect(deliver()).resolves.toEqual({ status: "pending" });
+    await expect(f.delivery.status(bot, operationId)).resolves.toMatchObject({
+      wakeStatus: "pending",
+    });
+    expect(f.run).toHaveBeenCalledTimes(60);
+
+    now += 60_000;
+    await expect(deliver()).resolves.toEqual({ status: "delivered" });
+    await expect(deliver()).resolves.toEqual({ status: "delivered" });
+    expect(f.run).toHaveBeenCalledTimes(61);
+    expect(f.post).not.toHaveBeenCalled();
+  });
+
+  it("keeps explicit host denial terminal after permission is restored", async () => {
+    const operationId = "release-ready";
+    const access = vi.fn<() => "allowed" | "denied">(() => "denied");
+    const { delivery, run } = await confirmedWake(operationId, access);
+    const deliver = () =>
+      delivery.wake(bot, operationId, bot, wake, { current: () => true });
+    await expect(deliver()).resolves.toMatchObject({ status: "dropped" });
+    access.mockReturnValue("allowed");
+    await expect(deliver()).resolves.toEqual({ status: "dropped" });
+    expect(run).not.toHaveBeenCalled();
   });
 
   it.each(["stale", "stop", "delivered"] as const)(

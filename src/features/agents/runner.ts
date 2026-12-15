@@ -329,6 +329,7 @@ export type GuardedWakeOptions = Readonly<{
   current: () => boolean | "pending";
 }>;
 export type GuardedWakeOutcome = WakeOutcome | Readonly<{ status: "pending" }>;
+type WakeAvailability = "available" | "reconnecting" | "unavailable";
 export type MentionDelivery =
   | Readonly<{ status: "delivered" }>
   | Readonly<{
@@ -1277,8 +1278,8 @@ export class AgentRunners {
   wakeGuarded(
     key: AgentKey,
     trigger: PluginTrigger,
-    options: GuardedWakeOptions,
-    available: () => boolean,
+    options: GuardedWakeOptions & Readonly<{ durable?: true }>,
+    availability: () => WakeAvailability,
     lifetime: AbortSignal,
   ): Promise<GuardedWakeOutcome> {
     const runner = this.runners.get(key);
@@ -1308,23 +1309,37 @@ export class AgentRunners {
       };
       const drop = (reason: WakeDropReason = "refused") =>
         finish({ status: "dropped", reason });
-      const current = (beforeHandoff = true) => {
-        if (outcome && outcome.status !== "delivered") return false;
-        if (controller.aborted || lifetime.aborted || !available()) {
+      const available = (beforeHandoff: boolean) => {
+        if (controller.aborted || lifetime.aborted) {
+          drop("unavailable");
+          return false;
+        }
+        const state = availability();
+        if (state === "unavailable") {
           drop("unavailable");
           return false;
         }
         if (options.signal?.aborted) {
-          drop("aborted");
-          return false;
+          drop(state === "available" ? "aborted" : "unavailable");
+        } else if (state === "available") {
+          return true;
+        } else if (options.durable && beforeHandoff) {
+          finish({ status: "pending" });
+        } else {
+          drop("unavailable");
         }
+        return false;
+      };
+      const current = (beforeHandoff = true) => {
+        if (outcome && outcome.status !== "delivered") return false;
+        if (!available(beforeHandoff)) return false;
         try {
           const valid = options.current();
-          if (controller.aborted || lifetime.aborted || !available())
-            drop("unavailable");
-          else if (options.signal?.aborted) drop("aborted");
-          else if (valid === true) return true;
-          else if (valid === "pending" && beforeHandoff)
+          const mayRetry =
+            beforeHandoff && (valid === true || valid === "pending");
+          if (!available(mayRetry)) return false;
+          if (valid === true) return true;
+          if (valid === "pending" && beforeHandoff)
             finish({ status: "pending" });
           else drop("stale");
         } catch {
@@ -1354,7 +1369,9 @@ export class AgentRunners {
       for (const signal of signals)
         signal.addEventListener("abort", cancel, { once: true });
       if (!current()) return;
-      if (!this.enqueue(runner, job)) drop();
+      if (this.enqueue(runner, job, options.durable ? "defer" : "drop")) return;
+      if (options.durable) finish({ status: "pending" });
+      else drop();
     });
   }
   wakeSource(
@@ -3896,7 +3913,11 @@ export class AgentRunners {
     return listed;
   }
   /** Queues `job`, or drops it when the lane is full; returns whether queued. */
-  private enqueue(runner: Runner, job: Job) {
+  private enqueue(
+    runner: Runner,
+    job: Job,
+    capacity: "drop" | "defer" = "drop",
+  ) {
     // Like a tag, a mention a plugin delivered (`deliverMention`) means no
     // watch turn for the same message.
     if (
@@ -3926,6 +3947,7 @@ export class AgentRunners {
         0,
       )
     ) {
+      if (capacity === "defer") return false;
       if (runner.activityClaimed) {
         this.showWork(runner, job);
         job.work?.finish({

@@ -123,7 +123,6 @@ import { nativeRelayInfo } from "../relay/native";
 import {
   AgentRunners,
   type Connection,
-  type GuardedWakeOptions,
   type GuardedWakeOutcome,
   type Revision,
   TIMEOUT_LIMIT_MS,
@@ -3059,7 +3058,7 @@ export class AgentsService extends Service implements Agents {
         .snapshot()
         .some((tool) => tool.pluginId === operation.plugin)
     )
-      return "unknown";
+      return "unavailable";
     return sender.binding.session.agentMessageAccess(
       sender.member.pubkey,
       route,
@@ -3068,8 +3067,10 @@ export class AgentsService extends Service implements Agents {
   }
 
   private readonly messageOutbox = new AgentMessageOutbox({
-    access: (operation, route, admission) =>
-      this.messageAccess(operation, route, admission),
+    access: (operation, route, admission) => {
+      const access = this.messageAccess(operation, route, admission);
+      return access === "unavailable" ? "unknown" : access;
+    },
     sign: (operation, template) => {
       const sender = this.messageSender(operation);
       const native = this.native;
@@ -3137,9 +3138,12 @@ export class AgentsService extends Service implements Agents {
           run: (route) =>
             this.guardedWake(recipient, trigger, {
               ...options,
-              current: () =>
-                this.messageAccess(operation, route) === "allowed" &&
-                options.current(),
+              durable: true,
+              current: () => {
+                const access = this.messageAccess(operation, route);
+                if (access === "unknown") return "pending";
+                return access === "allowed" && options.current();
+              },
             }),
         });
       },
@@ -3224,7 +3228,11 @@ export class AgentsService extends Service implements Agents {
       throw new Error("A guarded wake needs a current predicate");
     // Validate before returning a Promise, as with the wake arguments.
     if (options.signal !== undefined) AbortSignal.any([options.signal]);
-    return this.guardedWake(key, trigger, options).then((outcome) =>
+    const { current, signal } = options;
+    return this.guardedWake(key, trigger, {
+      current,
+      ...(signal && { signal }),
+    }).then((outcome) =>
       outcome.status === "pending"
         ? ({ status: "dropped", reason: "stale" } as const)
         : outcome,
@@ -3233,12 +3241,11 @@ export class AgentsService extends Service implements Agents {
   private async guardedWake(
     key: AgentKey,
     trigger: Extract<Trigger, { type: "plugin" }>,
-    options: GuardedWakeOptions,
+    options: Parameters<AgentRunners["wakeGuarded"]>[2],
   ): Promise<GuardedWakeOutcome> {
     const ctx = this.ctx;
     const owner = ctx.pluginOwner;
     if (!owner) throw new Error("Only a plugin wakes an agent");
-    const { signal, current: isCurrent } = options;
     const agent = this.ready(key);
     const binding = agent && this.bindingOf(agent);
     if (!agent || !binding) return { status: "dropped", reason: "unavailable" };
@@ -3248,30 +3255,33 @@ export class AgentsService extends Service implements Agents {
     const release = ctx.effect(() => () => {
       if (pending) lifetime.abort();
     });
-    const available = () => {
+    const availability = () => {
       const current = this.ready(key);
       const address = { tags: [["h", trigger.channel]] };
-      return (
-        !lifetime.signal.aborted &&
+      const authorized =
         ctx.pluginStatus.isActive(owner.id, owner.revision) &&
-        !binding.controller.signal.aborted &&
         this.bindingOf(agent) === binding &&
-        binding.connection.epoch === epoch &&
-        binding.connection.since !== undefined &&
         this.communities.snapshot().viewer === binding.viewer &&
         current?.pubkey === agent.pubkey &&
         current.owner === agent.owner &&
         current.type === agent.type &&
+        runnersOf(this).runs(key) &&
         this.member(current, address) === true &&
-        this.reads({ ...current, pubkey: binding.viewer }, address) === true
-      );
+        this.reads({ ...current, pubkey: binding.viewer }, address) === true;
+      if (!authorized) return "unavailable";
+      // A live transport can reconnect within this binding. A replacement
+      // binding does not carry the old attempt's authority.
+      return binding.connection.epoch === epoch &&
+        binding.connection.since !== undefined
+        ? "available"
+        : "reconnecting";
     };
     try {
       return await runnersOf(this).wakeGuarded(
         key,
         trigger,
-        { ...(signal ? { signal } : {}), current: isCurrent },
-        available,
+        options,
+        availability,
         AbortSignal.any([lifetime.signal, binding.controller.signal]),
       );
     } finally {

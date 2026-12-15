@@ -194,7 +194,9 @@ If `messageDelivery.supportsPendingGuard === true`, `current()` may return
 `"pending"` while the plugin refreshes the proof it needs for this route.
 When the guard stops the wake before handoff, the host restores the receipt's
 `wakeStatus` to `pending`. The plugin can then refresh the proof and request
-the wake with the same operation ID. Return `false` if the saved route or
+the wake with the same operation ID. The host can also retry when its route
+proof is pending, the same session reconnects with the same authority, or
+the recipient has no room for the wake. Return `false` if the saved route or
 recipient is no longer valid. A guard failure or an unknown handoff does not
 release the claim. Serialize wake attempts for the same operation across
 plugin instances so one attempt cannot read another's in-flight receipt as
