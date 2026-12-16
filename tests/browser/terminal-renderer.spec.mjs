@@ -593,9 +593,6 @@ test("real xterm retains output across detach, handles input and resize, and doe
     await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
     await expect(splash).toBeVisible();
     await expect(input).toHaveText('""');
-    await page.screenshot({
-      path: test.info().outputPath("buzzterm-light.png"),
-    });
     const xterm = page.locator(".xterm-scrollable-element");
     const assertAnsiContrast = async () => {
       for (const text of [
@@ -677,9 +674,6 @@ test("real xterm retains output across detach, handles input and resize, and doe
     await assertArtColors();
     await assertAnsiContrast();
     expect(await assertSystemAppearance()).toBe(12);
-    await page.screenshot({
-      path: test.info().outputPath("buzzterm-dark.png"),
-    });
     expect(
       await page.evaluate(
         () => window.retainedTerminal === document.querySelector(".xterm"),
@@ -905,9 +899,6 @@ test("terminal shared controls keep focus, recovery and layout in both modes", a
         expect(
           await header.evaluate((el) => el.scrollWidth),
         ).toBeLessThanOrEqual(width);
-        await page.screenshot({
-          path: test.info().outputPath(`terminal-panel-${mode}-${width}.png`),
-        });
       }
     }
     await page.evaluate(() => {
@@ -968,9 +959,6 @@ test("terminal shared controls keep focus, recovery and layout in both modes", a
     expect(
       await drawer.locator(".panel-header").evaluate((el) => el.scrollWidth),
     ).toBeLessThanOrEqual(390);
-    await page.screenshot({
-      path: test.info().outputPath("terminal-short-200.png"),
-    });
     expect(errors.unexplained()).toEqual([]);
   } finally {
     await server.close();
